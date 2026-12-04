@@ -870,10 +870,10 @@ export const ConverterEmVendaModal: React.FC<ConverterEmVendaModalProps> = ({
                                 : parteRec,
                           })
                         }}
-                        className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 ${
+                        className={`option-card p-3 rounded-xl cursor-pointer transition-all flex items-start gap-2.5 ${
                           currentPart.situacaoRecebimento === 'Recebido'
-                            ? 'bg-[#151C2A] border-[#E63946] ring-1 ring-[#E63946]/40'
-                            : 'bg-[#0E121B] border-[#232A3B] hover:border-slate-600'
+                            ? 'option-card-selected'
+                            : ''
                         }`}
                       >
                         <input
@@ -899,8 +899,10 @@ export const ConverterEmVendaModal: React.FC<ConverterEmVendaModalProps> = ({
                           className="mt-0.5 accent-[#E63946] cursor-pointer"
                         />
                         <div>
-                          <span className="text-xs font-bold text-white block">Integral</span>
-                          <span className="text-[10px] text-slate-400 leading-tight block mt-0.5">
+                          <span className="option-card-title text-xs font-bold block">
+                            Integral
+                          </span>
+                          <span className="option-card-desc text-[10px] leading-tight block mt-0.5">
                             O extrato quitou toda a comissão desta venda (
                             {formatCurrency(
                               partes.length === 1
@@ -935,10 +937,10 @@ export const ConverterEmVendaModal: React.FC<ConverterEmVendaModalProps> = ({
                             valorComissao: novaComissao as any,
                           })
                         }}
-                        className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 ${
+                        className={`option-card p-3 rounded-xl cursor-pointer transition-all flex items-start gap-2.5 ${
                           currentPart.situacaoRecebimento === 'Parcial'
-                            ? 'bg-[#151C2A] border-amber-500 ring-1 ring-amber-500/40'
-                            : 'bg-[#0E121B] border-[#232A3B] hover:border-slate-600'
+                            ? 'option-card-selected'
+                            : ''
                         }`}
                       >
                         <input
@@ -969,8 +971,10 @@ export const ConverterEmVendaModal: React.FC<ConverterEmVendaModalProps> = ({
                           className="mt-0.5 accent-amber-500 cursor-pointer"
                         />
                         <div>
-                          <span className="text-xs font-bold text-amber-300 block">Parcial</span>
-                          <span className="text-[10px] text-slate-400 leading-tight block mt-0.5">
+                          <span className="option-card-title option-card-title-amber text-xs font-bold block">
+                            Parcial
+                          </span>
+                          <span className="option-card-desc text-[10px] leading-tight block mt-0.5">
                             O extrato (
                             {formatCurrency(
                               partes.length === 1
@@ -1011,11 +1015,20 @@ export const ConverterEmVendaModal: React.FC<ConverterEmVendaModalProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {/* Opção Centralizada */}
                       <div
+                        role="radio"
+                        aria-checked={currentPart.formaPagamento === 'Centralizada'}
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            updateCurrentPart({ formaPagamento: 'Centralizada' })
+                          }
+                        }}
                         onClick={() => updateCurrentPart({ formaPagamento: 'Centralizada' })}
-                        className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 ${
+                        className={`option-card p-3 rounded-xl cursor-pointer transition-all flex items-start gap-2.5 ${
                           currentPart.formaPagamento === 'Centralizada'
-                            ? 'bg-[#151C2A] border-[#E63946] ring-1 ring-[#E63946]/40'
-                            : 'bg-[#0E121B] border-[#232A3B] hover:border-slate-600'
+                            ? 'option-card-selected'
+                            : ''
                         }`}
                       >
                         <input
@@ -1026,8 +1039,10 @@ export const ConverterEmVendaModal: React.FC<ConverterEmVendaModalProps> = ({
                           className="mt-0.5 accent-[#E63946] cursor-pointer"
                         />
                         <div>
-                          <span className="text-xs font-bold text-white block">Centralizada</span>
-                          <span className="text-[10px] text-slate-400 leading-tight block mt-0.5">
+                          <span className="option-card-title text-xs font-bold block">
+                            Centralizada
+                          </span>
+                          <span className="option-card-desc text-[10px] leading-tight block mt-0.5">
                             Imobiliária recebe tudo (imposto 6% só sobre a parte imob; repasses
                             integrais)
                           </span>
@@ -1036,11 +1051,18 @@ export const ConverterEmVendaModal: React.FC<ConverterEmVendaModalProps> = ({
 
                       {/* Opção Separada */}
                       <div
+                        role="radio"
+                        aria-checked={currentPart.formaPagamento === 'Separada'}
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            updateCurrentPart({ formaPagamento: 'Separada' })
+                          }
+                        }}
                         onClick={() => updateCurrentPart({ formaPagamento: 'Separada' })}
-                        className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 ${
-                          currentPart.formaPagamento === 'Separada'
-                            ? 'bg-[#151C2A] border-[#E63946] ring-1 ring-[#E63946]/40'
-                            : 'bg-[#0E121B] border-[#232A3B] hover:border-slate-600'
+                        className={`option-card p-3 rounded-xl cursor-pointer transition-all flex items-start gap-2.5 ${
+                          currentPart.formaPagamento === 'Separada' ? 'option-card-selected' : ''
                         }`}
                       >
                         <input
@@ -1051,8 +1073,10 @@ export const ConverterEmVendaModal: React.FC<ConverterEmVendaModalProps> = ({
                           className="mt-0.5 accent-[#E63946] cursor-pointer"
                         />
                         <div>
-                          <span className="text-xs font-bold text-white block">Separada</span>
-                          <span className="text-[10px] text-slate-400 leading-tight block mt-0.5">
+                          <span className="option-card-title text-xs font-bold block">
+                            Separada
+                          </span>
+                          <span className="option-card-desc text-[10px] leading-tight block mt-0.5">
                             Cada um recebe direto (6% só sobre parte da imobiliária)
                           </span>
                         </div>

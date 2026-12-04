@@ -202,6 +202,57 @@
   html.light .divide-\[\#232A3B\] > :not([hidden]) ~ :not([hidden]) {
     border-color: #e2e8f0 !important;
   }
+  /* Cards de opção (radio-cards) — legíveis em dark E light.
+     Usados no seletor "Forma de Pagamento da Comissão" e "Tipo de Recebimento"
+     (Vendas/Nova Entrada, edição e Converter/Vincular em Venda). */
+  .option-card {
+    background-color: rgba(255, 255, 255, 0.03);
+    border: 1px solid #232a3b;
+  }
+  .option-card:hover {
+    border-color: #475569;
+  }
+  .option-card .option-card-title {
+    color: #f1f5f9;
+  }
+  .option-card .option-card-desc {
+    color: #94a3b8;
+  }
+  .option-card.option-card-selected {
+    background-color: rgba(230, 57, 70, 0.14);
+    border-color: #e63946;
+  }
+  .option-card.option-card-selected .option-card-title {
+    color: #fca5a5;
+  }
+  /* Variante âmbar (opção "Parcial" — recebe destaque de atenção) */
+  .option-card .option-card-title.option-card-title-amber {
+    color: #fcd34d;
+  }
+  .light .option-card .option-card-title.option-card-title-amber {
+    color: #b45309;
+  }
+  .light .option-card {
+    background-color: #ffffff;
+    border-color: #e2e8f0;
+  }
+  .light .option-card:hover {
+    border-color: #94a3b8;
+  }
+  .light .option-card .option-card-title {
+    color: #0f172a;
+  }
+  .light .option-card .option-card-desc {
+    color: #475569;
+  }
+  .light .option-card.option-card-selected {
+    background-color: rgba(230, 57, 70, 0.1);
+    border-color: #e63946;
+  }
+  .light .option-card.option-card-selected .option-card-title {
+    color: #b91c1c;
+  }
+
   .text-brand-red {
     color: #e63946;
   }

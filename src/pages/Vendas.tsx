@@ -1407,11 +1407,18 @@ export default function Vendas() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {/* Opção Centralizada */}
                   <div
+                    role="radio"
+                    aria-checked={formFormaPagamento === 'Centralizada'}
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        setFormFormaPagamento('Centralizada')
+                      }
+                    }}
                     onClick={() => setFormFormaPagamento('Centralizada')}
-                    className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 ${
-                      formFormaPagamento === 'Centralizada'
-                        ? 'bg-[#151C2A] border-[#E63946] ring-1 ring-[#E63946]/40'
-                        : 'bg-[#0E121B] border-[#232A3B] hover:border-slate-600'
+                    className={`option-card p-3 rounded-xl cursor-pointer transition-all flex items-start gap-2.5 ${
+                      formFormaPagamento === 'Centralizada' ? 'option-card-selected' : ''
                     }`}
                   >
                     <input
@@ -1422,8 +1429,10 @@ export default function Vendas() {
                       className="mt-0.5 accent-[#E63946] cursor-pointer"
                     />
                     <div>
-                      <span className="text-xs font-bold text-white block">Centralizada</span>
-                      <span className="text-[10px] text-slate-400 leading-tight block mt-0.5">
+                      <span className="option-card-title text-xs font-bold block">
+                        Centralizada
+                      </span>
+                      <span className="option-card-desc text-[10px] leading-tight block mt-0.5">
                         Imobiliária recebe tudo (imposto 6% só sobre a parte imob; repasses
                         integrais)
                       </span>
@@ -1432,11 +1441,18 @@ export default function Vendas() {
 
                   {/* Opção Separada */}
                   <div
+                    role="radio"
+                    aria-checked={formFormaPagamento === 'Separada'}
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        setFormFormaPagamento('Separada')
+                      }
+                    }}
                     onClick={() => setFormFormaPagamento('Separada')}
-                    className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 ${
-                      formFormaPagamento === 'Separada'
-                        ? 'bg-[#151C2A] border-[#E63946] ring-1 ring-[#E63946]/40'
-                        : 'bg-[#0E121B] border-[#232A3B] hover:border-slate-600'
+                    className={`option-card p-3 rounded-xl cursor-pointer transition-all flex items-start gap-2.5 ${
+                      formFormaPagamento === 'Separada' ? 'option-card-selected' : ''
                     }`}
                   >
                     <input
@@ -1447,8 +1463,8 @@ export default function Vendas() {
                       className="mt-0.5 accent-[#E63946] cursor-pointer"
                     />
                     <div>
-                      <span className="text-xs font-bold text-white block">Separada</span>
-                      <span className="text-[10px] text-slate-400 leading-tight block mt-0.5">
+                      <span className="option-card-title text-xs font-bold block">Separada</span>
+                      <span className="option-card-desc text-[10px] leading-tight block mt-0.5">
                         Cada um recebe direto (6% só sobre parte da imobiliária)
                       </span>
                     </div>
