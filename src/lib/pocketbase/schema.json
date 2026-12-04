@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-02T17:46:27.304Z",
+  "generatedAt": "2026-12-04T13:11:23.882Z",
   "collections": [
     {
       "name": "users",
@@ -203,7 +203,7 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["Recebido", "Parcial"]
+          "selectValues": ["A Receber", "Parcial", "Recebida", "Recebido"]
         },
         {
           "name": "valor_recebido",

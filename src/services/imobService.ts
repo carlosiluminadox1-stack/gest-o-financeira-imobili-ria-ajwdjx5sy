@@ -19,6 +19,14 @@ import {
   CategoriaTipo,
 } from '@/types'
 import { calcularDivisaoComissao, round2 } from '@/lib/comissaoCalculator'
+import { getSaveErrorMessage } from '@/lib/pocketbase/errors'
+
+// Converte qualquer erro de gravação em mensagem amigável em português,
+// indicando qual campo/validação falhou (ex.: "Não foi possível salvar a venda.
+// Corretor responsável: campo obrigatório não preenchido.").
+function erroAmigavel(e: unknown, contexto: string): Error {
+  return new Error(getSaveErrorMessage(e, contexto))
+}
 
 // User Management Service
 export const UserService = {
@@ -296,7 +304,12 @@ export const VendaService = {
       createPayload.valor_vgv = valor_vgv
     }
 
-    const record = await pb.collection('vendas').create<Venda>(createPayload)
+    let record: Venda
+    try {
+      record = await pb.collection('vendas').create<Venda>(createPayload)
+    } catch (e) {
+      throw erroAmigavel(e, 'a venda')
+    }
 
     // Criar comissões previstas (status pendente / a pagar) para corretor e captadores
     // e comissão imobiliária (prevista / a receber se não recebida)
@@ -449,9 +462,14 @@ export const VendaService = {
     },
     userId: string,
   ): Promise<Venda> {
-    const prev = await pb.collection('vendas').getOne<Venda>(id, {
-      expand: 'corretor,captador,captadores',
-    })
+    let prev: Venda
+    try {
+      prev = await pb.collection('vendas').getOne<Venda>(id, {
+        expand: 'corretor,captador,captadores',
+      })
+    } catch (e) {
+      throw erroAmigavel(e, 'a venda')
+    }
     const isValorFixo =
       data.is_valor_fixo !== undefined ? Boolean(data.is_valor_fixo) : Boolean(prev.is_valor_fixo)
     const valor_vgv = data.valor_vgv !== undefined ? data.valor_vgv : prev.valor_vgv
@@ -500,15 +518,20 @@ export const VendaService = {
 
     const primaryCaptador = captadoresList.length > 0 ? captadoresList[0] : null
 
-    const updated = await pb.collection('vendas').update<Venda>(id, {
-      ...data,
-      captador: primaryCaptador,
-      captadores: captadoresList,
-      valor_comissao,
-      forma_pagamento: forma,
-      situacao_recebimento: situacao,
-      valor_recebido: novoValorRecebido,
-    })
+    let updated: Venda
+    try {
+      updated = await pb.collection('vendas').update<Venda>(id, {
+        ...data,
+        captador: primaryCaptador,
+        captadores: captadoresList,
+        valor_comissao,
+        forma_pagamento: forma,
+        situacao_recebimento: situacao,
+        valor_recebido: novoValorRecebido,
+      })
+    } catch (e) {
+      throw erroAmigavel(e, 'a venda')
+    }
 
     const statusNovo = data.status ?? prev.status
     const corretorId = data.corretor ?? prev.corretor
@@ -885,11 +908,16 @@ export const VendaService = {
           : 'A Receber'
 
     // Atualizar venda
-    const updated = await pb.collection('vendas').update<Venda>(vendaId, {
-      valor_recebido: novoValorRecebido,
-      situacao_recebimento: novaSituacao,
-      data_recebimento: dataIso,
-    })
+    let updated: Venda
+    try {
+      updated = await pb.collection('vendas').update<Venda>(vendaId, {
+        valor_recebido: novoValorRecebido,
+        situacao_recebimento: novaSituacao,
+        data_recebimento: dataIso,
+      })
+    } catch (e) {
+      throw erroAmigavel(e, 'o recebimento')
+    }
 
     // Criar entrada no fluxo de caixa (transacao)
     const tagForma = v.forma_pagamento === 'Separada' ? ' [Separada]' : ' [Centralizada]'
@@ -934,11 +962,16 @@ export const VendaService = {
           : 'A Receber'
 
     // 1. Atualizar a venda com o novo valor_recebido e situação derivada
-    const updatedVenda = await pb.collection('vendas').update<Venda>(vendaId, {
-      valor_recebido: novoValorRecebido,
-      situacao_recebimento: novaSituacao,
-      data_recebimento: transacao.data || venda.data_recebimento,
-    })
+    let updatedVenda: Venda
+    try {
+      updatedVenda = await pb.collection('vendas').update<Venda>(vendaId, {
+        valor_recebido: novoValorRecebido,
+        situacao_recebimento: novaSituacao,
+        data_recebimento: transacao.data || venda.data_recebimento,
+      })
+    } catch (e) {
+      throw erroAmigavel(e, 'o recebimento')
+    }
 
     // 2. Atualizar a transação vinculando à venda e ajustando descrição/categoria
     const codRef = venda.codigo_referencia ? ` [${venda.codigo_referencia}]` : ''

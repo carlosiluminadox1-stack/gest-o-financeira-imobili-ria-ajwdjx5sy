@@ -703,7 +703,7 @@ export default function Vendas() {
       loadData()
     } catch (err: any) {
       console.error(err)
-      toast.error(err?.message || 'Erro ao salvar venda.')
+      toast.error(err?.message || 'Não foi possível salvar a venda. Tente novamente.')
     } finally {
       setSaving(false)
     }
