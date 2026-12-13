@@ -32,7 +32,13 @@ import {
 } from '@/components/ui/dialog'
 import { toast } from 'sonner'
 import { Transacao, TransacaoCategoria, TransacaoTipo, CategoriaFinanceira } from '@/types'
-import { TransacaoService, CategoriaService } from '@/services/imobService'
+import {
+  TransacaoService,
+  CategoriaService,
+  ExtratoCategoriasMapService,
+  TransacaoServiceExtras,
+} from '@/services/imobService'
+import { round2 } from '@/lib/comissaoCalculator'
 import { processExtratoFile } from '@/lib/extrato/extratoProcessor'
 import { detectarDuplicados } from '@/lib/extrato/duplicateDetector'
 import { ExtratoItemRaw, ExtratoParseResult, formatMoedaPtBr } from '@/lib/extrato/types'
@@ -272,6 +278,51 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
     }
   }, [itens])
 
+  // Reaplica, por casamento tipo + dia + valor, as categorias salvas no mapa
+  // (migration 0021) nos lançamentos recém-importados. Só categoria — nunca
+  // descrição, que volta a ser a original do extrato.
+  const reaplicarCategoriasMapa = async (
+    criadosComChave: Array<{ chave: string; transacaoId: string }>,
+  ): Promise<void> => {
+    if (criadosComChave.length === 0) return
+    try {
+      const meses = [...new Set(criadosComChave.map((c) => c.chave.split('|')[1]?.slice(0, 7)))]
+      const entradas = await Promise.all(
+        meses
+          .filter(Boolean)
+          .map((m) => ExtratoCategoriasMapService.getNaoAplicadosPorMes(m as string)),
+      )
+      const mapa = entradas.flat()
+      if (mapa.length === 0) return
+
+      const idsAplicados: string[] = []
+      let categoriasAplicadas = 0
+      for (const criado of criadosComChave) {
+        const hit = mapa.find((m) => m.chave === criado.chave && !idsAplicados.includes(m.id))
+        if (!hit) continue
+        try {
+          const transacao = await TransacaoServiceExtras.getOne(criado.transacaoId)
+          if (transacao && (transacao.categoria || '') !== hit.categoria) {
+            await TransacaoService.update(criado.transacaoId, { categoria: hit.categoria })
+          }
+          idsAplicados.push(hit.id)
+          categoriasAplicadas++
+        } catch (e) {
+          console.warn('Erro ao reaplicar categoria do mapa:', e)
+        }
+      }
+
+      if (idsAplicados.length > 0) {
+        await ExtratoCategoriasMapService.marcarAplicado(idsAplicados)
+        toast.info(
+          `${categoriasAplicadas} categoria(s) reaplicada(s) do mapa do mês zerado (valores casados por tipo+dia+valor).`,
+        )
+      }
+    } catch (e) {
+      console.warn('Erro ao reaplicar mapa de categorias:', e)
+    }
+  }
+
   // Confirmar importação em lote
   const handleConfirmarImportacao = async () => {
     const selecionados = itens.filter((it) => it.selecionado)
@@ -285,6 +336,7 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
 
     let criados = 0
     let erros = 0
+    const criadosComChave: Array<{ chave: string; transacaoId: string }> = []
 
     try {
       for (let i = 0; i < selecionados.length; i++) {
@@ -313,8 +365,12 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
         }
 
         try {
-          await TransacaoService.create(payload)
+          const criada = await TransacaoService.create(payload)
           criados++
+          criadosComChave.push({
+            chave: `${item.tipo}|${item.dataIso}|${round2(item.valor)}`,
+            transacaoId: criada.id,
+          })
         } catch (e) {
           console.error(`Erro ao criar transação para ${item.descricao}:`, e)
           erros++
@@ -327,6 +383,7 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
         toast.success(
           `${criados} lançamento${criados > 1 ? 's importados' : ' importado'} com sucesso no Fluxo de Caixa!`,
         )
+        await reaplicarCategoriasMapa(criadosComChave)
         onSuccess()
         handleClose()
       } else {

@@ -18,6 +18,7 @@ import {
   CategoriaFinanceira,
   CategoriaTipo,
 } from '@/types'
+import type { ExtratoCategoriasMap } from '@/types/extratoCategoriasMap'
 import { calcularDivisaoComissao, round2 } from '@/lib/comissaoCalculator'
 import { getSaveErrorMessage } from '@/lib/pocketbase/errors'
 
@@ -1580,6 +1581,33 @@ export const FechamentoService = {
 }
 
 // Categorias Financeiras Service
+/**
+ * Mapa de categorias salvo ao ZERAR um mês no Fluxo de Caixa: a migration grava
+ * (tipo|dia|valor → categoria) para reaplicar, por casamento valor+tipo+dia, as
+ * categorias nos lançamentos reimportados pela tela de importação. Só categorias
+ * — as descrições voltam a ser as originais do extrato.
+ */
+export const ExtratoCategoriasMapService = {
+  async getNaoAplicadosPorMes(mes: string): Promise<Array<ExtratoCategoriasMap>> {
+    return await pb.collection('extrato_categorias_map').getFullList<ExtratoCategoriasMap>({
+      filter: `mes = "${mes}" && aplicado != true`,
+      sort: 'chave',
+    })
+  },
+  async marcarAplicado(ids: string[]): Promise<void> {
+    await Promise.all(
+      ids.map((id) => pb.collection('extrato_categorias_map').update(id, { aplicado: true })),
+    )
+  },
+}
+
+// Busca uma transação pelo id (usada ao reaplicar categorias do mapa após import)
+export const TransacaoServiceExtras = {
+  async getOne(id: string): Promise<Transacao> {
+    return await pb.collection('transacoes').getOne<Transacao>(id)
+  },
+}
+
 export const CategoriaService = {
   async getAll(): Promise<CategoriaFinanceira[]> {
     return await pb.collection('categorias').getFullList<CategoriaFinanceira>({

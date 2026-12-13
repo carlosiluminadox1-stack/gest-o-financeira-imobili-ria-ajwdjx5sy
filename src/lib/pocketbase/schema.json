@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T16:55:34.479Z",
+  "generatedAt": "2026-12-13T11:46:42.337Z",
   "collections": [
     {
       "name": "users",
@@ -935,6 +935,65 @@
         "CREATE INDEX idx_categorias_tipo ON categorias (tipo)",
         "CREATE INDEX idx_categorias_ativo ON categorias (ativo)"
       ]
+    },
+    {
+      "name": "extrato_categorias_map",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != ''"
+      },
+      "fields": [
+        {
+          "name": "user",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "mes",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "chave",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "categoria",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "aplicado",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": ["CREATE INDEX idx_extrato_categorias_map_mes ON extrato_categorias_map (mes)"]
     }
   ]
 }
