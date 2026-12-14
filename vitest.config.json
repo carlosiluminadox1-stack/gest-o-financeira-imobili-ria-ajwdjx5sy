@@ -1,0 +1,9 @@
+{
+  "include": ["tests/**/*.test.ts"],
+  "environment": "node",
+  "resolve": {
+    "alias": {
+      "@": "./src"
+    }
+  }
+}

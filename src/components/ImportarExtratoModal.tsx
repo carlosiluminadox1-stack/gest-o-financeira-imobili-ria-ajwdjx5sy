@@ -17,6 +17,7 @@ import {
   Sparkles,
   Info,
   ChevronDown,
+  Scale,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -194,6 +195,17 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
         }),
       )
     }
+  }
+
+  // Conciliação do extrato (requisitos 6-8): saldo inicial + créditos − débitos
+  // deve bater com o saldo final informado pelo banco — sem margem de centavos.
+  const conciliacao = parseResult?.conciliacao
+  const conciliacaoValida = !conciliacao || conciliacao.conciliado !== false
+
+  const formatarDiferenca = (dif: number) => {
+    const abs = formatMoedaPtBr(Math.abs(dif))
+    if (abs === '0,00' || Math.abs(dif) < 0.005) return 'R$ 0,00'
+    return `${dif > 0 ? '+' : '−'} ${abs}`
   }
 
   // Ações de linha
@@ -623,6 +635,128 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
                 </div>
               </div>
 
+              {/* Prévia da Conciliação Bancária (requisitos 6-8) */}
+              {conciliacao && (
+                <div className="bg-[#121722] border border-[#232A3B] rounded-xl p-4">
+                  <div className="flex items-center gap-2 mb-3">
+                    <Scale className="w-4 h-4 text-[#E63946]" />
+                    <h4 className="text-xs font-bold text-white uppercase tracking-wide">
+                      Prévia da Conciliação
+                    </h4>
+                    {conciliacaoValida ? (
+                      <Badge className="bg-emerald-500/15 text-emerald-400 border-emerald-500/30 text-[10px]">
+                        Conciliado
+                      </Badge>
+                    ) : (
+                      <Badge className="bg-red-500/15 text-red-400 border-red-500/30 text-[10px]">
+                        Divergente
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+                    {/* Saldo inicial */}
+                    <div>
+                      <div className="text-[10px] text-slate-500 uppercase mb-0.5">
+                        Saldo Inicial
+                      </div>
+                      <div className="text-sm font-bold text-white font-mono">
+                        {conciliacao.saldoInicial != null
+                          ? formatMoedaPtBr(conciliacao.saldoInicial)
+                          : '—'}
+                      </div>
+                    </div>
+                    {/* Qtd créditos */}
+                    <div>
+                      <div className="text-[10px] text-slate-500 uppercase mb-0.5">Créditos</div>
+                      <div className="text-sm font-bold text-emerald-400">
+                        {conciliacao.qtdCreditos} × {formatMoedaPtBr(conciliacao.totalCreditos)}
+                      </div>
+                    </div>
+                    {/* Qtd débitos */}
+                    <div>
+                      <div className="text-[10px] text-slate-500 uppercase mb-0.5">Débitos</div>
+                      <div className="text-sm font-bold text-red-400">
+                        {conciliacao.qtdDebitos} × {formatMoedaPtBr(conciliacao.totalDebitos)}
+                      </div>
+                    </div>
+                    {/* Saldo final calculado */}
+                    <div>
+                      <div className="text-[10px] text-slate-500 uppercase mb-0.5">
+                        Saldo Final Calculado
+                      </div>
+                      <div className="text-sm font-bold text-white font-mono">
+                        {formatMoedaPtBr(conciliacao.saldoFinalCalculado)}
+                      </div>
+                    </div>
+                    {/* Saldo final do extrato */}
+                    <div>
+                      <div className="text-[10px] text-slate-500 uppercase mb-0.5">
+                        Saldo Final do Extrato
+                      </div>
+                      <div className="text-sm font-bold text-white font-mono">
+                        {conciliacao.saldoFinalExtrato != null
+                          ? formatMoedaPtBr(conciliacao.saldoFinalExtrato)
+                          : '—'}
+                      </div>
+                    </div>
+                    {/* Diferença de conciliação */}
+                    <div>
+                      <div className="text-[10px] text-slate-500 uppercase mb-0.5">Diferença</div>
+                      <div
+                        className={`text-sm font-bold font-mono ${
+                          conciliacaoValida ? 'text-emerald-400' : 'text-red-400'
+                        }`}
+                      >
+                        {conciliacao.saldoFinalExtrato != null
+                          ? formatarDiferenca(conciliacao.diferenca)
+                          : '—'}
+                      </div>
+                    </div>
+                    {/* Status */}
+                    <div>
+                      <div className="text-[10px] text-slate-500 uppercase mb-0.5">Situação</div>
+                      <div
+                        className={`text-xs font-bold ${
+                          conciliacaoValida ? 'text-emerald-400' : 'text-red-400'
+                        }`}
+                      >
+                        {conciliacaoValida
+                          ? 'Saldo inicial + créditos − débitos = saldo final'
+                          : 'Divergência detectada'}
+                      </div>
+                    </div>
+                  </div>
+                  {!conciliacaoValida && (
+                    <div className="mt-3 flex items-start gap-2 bg-red-500/10 border border-red-500/30 rounded-lg p-2.5">
+                      <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                      <div className="text-xs text-red-300">
+                        <p className="font-bold mb-0.5">Relatório da divergência:</p>
+                        {conciliacao.saldoFinalExtrato == null ? (
+                          <p>
+                            O saldo final não foi encontrado no extrato. Importação bloqueada até
+                            que seja possível validar a conciliação.
+                          </p>
+                        ) : (
+                          <p>
+                            Saldo inicial + Total de créditos − Total de débitos ={' '}
+                            <strong>{formatMoedaPtBr(conciliacao.saldoFinalCalculado)}</strong>, mas
+                            o extrato informa{' '}
+                            <strong>{formatMoedaPtBr(conciliacao.saldoFinalExtrato)}</strong>.
+                            Diferença de <strong>{formatarDiferenca(conciliacao.diferenca)}</strong>{' '}
+                            —{' '}
+                            {conciliacao.diferenca > 0
+                              ? 'sobra valor no cálculo'
+                              : 'falta valor no cálculo'}
+                            . Verifique se alguma movimentação foi perdida, mesclada ou invertida na
+                            extração.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Barra de Filtros e Busca */}
               <div className="bg-[#121722] border border-[#232A3B] rounded-xl p-3 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
                 <div className="relative flex-1 max-w-md">
@@ -925,10 +1059,23 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
               Cancelar
             </Button>
 
+            {itens.length > 0 && !conciliacaoValida && (
+              <div className="flex flex-col items-end gap-1">
+                <div className="flex items-center gap-2 bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-bold px-3 py-1.5 rounded-lg">
+                  <AlertTriangle className="w-4 h-4" />
+                  <span>Conciliação divergente — importação bloqueada</span>
+                </div>
+                <span className="text-[10px] text-slate-500 max-w-[280px] text-right">
+                  Corrija o arquivo ou contate o suporte. Nenhum lançamento será gravado enquanto a
+                  conferência bancária não bater em centavos.
+                </span>
+              </div>
+            )}
+
             {itens.length > 0 && (
               <Button
                 type="button"
-                disabled={isImporting || estatisticas.qtdSelecionados === 0}
+                disabled={isImporting || estatisticas.qtdSelecionados === 0 || !conciliacaoValida}
                 onClick={handleConfirmarImportacao}
                 className="bg-[#E63946] hover:bg-[#D62839] text-white font-bold text-xs h-9 px-5 rounded-xl shadow-lg shadow-[#E63946]/20 flex items-center gap-2 transition-all"
               >

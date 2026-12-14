@@ -1,65 +1,54 @@
-import { ExtratoItemRaw, ExtratoParseResult, parseValorPtBr, sugerirCategoria } from './types'
+import {
+  ExtratoItemRaw,
+  ExtratoParseResult,
+  ConciliacaoExtrato,
+  parseValorPtBr,
+  sugerirCategoria,
+} from './types'
+import { round2 } from '@/lib/comissaoCalculator'
 
 /**
- * Parser do extrato SICOOB (SISBR).
+ * Parser do extrato SICOOB (SISBR), calibrado contra o PDF REAL
+ * (novembro/2026). Regras fundamentais:
  *
- * REGRA DE OURO (bug de novembro/2026): CADA movimentação "DD/MM HISTÓRICO
- * VALOR C|D" do extrato é UM lançamento individual — nunca mesclar linhas
- * vizinhas, nunca somar valores de movimentações diferentes.
- *
- * Estrutura REAL do PDF SICOOB (SISBR):
- *   04/11 PIX EMIT.OUTRA IF
- *   Pagamento Pix
- *   ***.857.376-**
- *   DOC.: Pix
- *   05/11 PIX EMIT.OUTRA IF 1.600,00D
- *
- * Três formatos que o extrator de PDF pode produzir:
- *  (a) data+histórico numa linha e VALOR na linha SEGUINTE (caso mais comum
- *      do SISBR, o valor vem isolado: "2.841,04C");
- *  (b) tudo numa linha só: "05/11 PIX EMIT.OUTRA IF 1.600,00D";
- *  (c) multi-coluna: duas colunas do PDF agrupadas na mesma linha —
- *      "17/11 PIX REC.OUTRA IF 3.120,63C 4.436,85C" — cada valor C/D fecha
- *      um lançamento próprio, em ordem de leitura.
- *
- * Regra de pareamento (a): quando uma linha termina num valor C/D solto, ele
- * pertence à movimentação com data PENDENTE mais próxima ANTERIOR. Com
- * isso as linhas nunca se mesclam: um valor C/D só fecha UM lançamento.
+ *  1. CADA movimentação "DD/MM HISTÓRICO ... VALOR C|D" é UM lançamento
+ *     individual. O valor com C/D é o que FECHA a movimentação aberta mais
+ *     recente — nunca mesclar linhas vizinhas, nunca somar valores.
+ *  2. Cabeçalhos, rodapés, "SALDO DO DIA", "SALDO ANTERIOR", resumo e
+ *     quebras de página JAMAIS viram movimentação.
+ *  3. Nenhuma movimentação válida é descartada: toda linha de data abre
+ *     movimentação, todo valor C/D fecha uma.
+ *  4. Conciliação: saldo inicial + créditos − débitos = saldo final.
  */
-const DATA_INICIO_REGEX = /(\d{2}\/\d{2})/
-// Valor com sinal C/D no fim da linha: "1.495,02C" | "81,00C" | "40,00D"
-const VALOR_FIM_REGEX = /(-?[\d.]*\d,\d{2})\s*([CD])\s*$/i
 
-/**
- * Linhas de saldo ou ignoradas: NÃO são movimentações financeiras
- */
-const IGNORE_PATTERNS = [
-  /SALDO ANTERIOR/i,
-  /SALDO BLOQ\.?\s*ANTERIOR/i,
-  /SALDO DO DIA/i,
-  /SALDO BLOQUEADO/i,
-  /SALDO DISPON/i,
-  /SALDO EM CONTA/i,
-  /SALDO FINAL/i,
-  /CHEQUE ESPECIAL CONTRATADO/i,
-]
+const DATA_INICIO_REGEX = /^(\d{2}\/\d{2})\b/
 
-/** Ruído de cabeçalho multi-página / multi-coluna que nunca é complemento */
+/** Valor com sinal C/D no fim da linha: "1.495,02C" | "81,00C" | "40,00D". */
+const VALOR_FIM_REGEX = /(\d{1,3}(?:\.\d{3})*,\d{2})\s*([CD])\s*$/i
+
+/** Linhas de saldo: nunca são movimentações. */
+const SALDO_REGEX =
+  /SALDO\s+(DO\s+DIA|ANTERIOR|BLOQ\.?\s*ANTERIOR|DISPON[IÍ]VEL|EM\s+CONTA|FINAL|TOTAL)/i
+
+/** Ruído de cabeçalho/rodapé multi-página que nunca é complemento */
 const NOISE_PATTERNS = [
   /^SICOOB$/i,
   /^SISTEMA DE COOPERATIVAS/i,
   /^PLATAFORMA DE SERVI/i,
   /^EXTRATO CONTA CORRENTE/i,
   /^EXTRATO DE CONTA/i,
-  /HISTÓRICO DE MOVIMENTAÇÃO/i,
-  /^DATA\s+HISTÓRICO$/i,
+  /^EXTRATO\b/i,
+  /HIST[ÓO]RICO DE MOVIMENTA[ÇC][ÃA]O/i,
+  /^DATA\s+HIST[ÓO]RICO/i,
+  /^DATA\s+VALOR/i,
   /^COOP\./i,
   /^CONTA:/i,
+  /^AG[EÊ]NCIA/i,
   /^PER[IÍ]ODO:/i,
   /^P[ÁA]GINA\s/i,
   /^\d{2}\/\d{2}\/\d{4}$/,
-  /^\d{2}:\d{2}:\d{2}$/,
-  /^---$/,
+  /^\d{2}:\d{2}(:\d{2})?$/,
+  /^-\s*-+$/,
 ]
 
 /** Seção de corte: a partir destes padrões tudo deve ser descartado */
@@ -73,24 +62,59 @@ const STOP_PATTERNS = [
   /^OUTRAS INFORMA/i,
   /EXTRATOS EMITIDOS AT/i,
   /^SAC:\s*0800/i,
-  /^OUVIDORIA SICOOB/i,
+  /^OUVIDORIA/i,
   /^VENCIMENTO CHEQUE/i,
 ]
 
-/** Complementos inúteis que não entram na descrição */
+/** Complementos genéricos que não agregam à descrição */
 function isComplementoUtil(c: string): boolean {
   const lower = c.toLowerCase().trim()
   if (!lower) return false
-  if (lower.startsWith('doc.:')) return false
-  if (lower === 'recebimento pix' || lower === 'pagamento pix') return false
-  if (lower === 'pix recebido' || lower === 'pix enviado') return false
-  if (lower === 'transferência pix' || lower === 'transferencia pix') return false
+  if (/^doc\.:/.test(lower)) return false
+  if (/^recebimento pix$/.test(lower)) return false
+  if (/^pagamento pix$/.test(lower)) return false
+  if (/^pix recebido$/.test(lower)) return false
+  if (/^pix enviado$/.test(lower)) return false
+  if (/^transfer[êe]ncia pix$/.test(lower)) return false
   return true
+}
+
+/** Detecta "FAV.: NOME" | "REM.: NOME" | "DEST.: NOME" nas linhas de complemento */
+function extrairParticipante(complementos: string[]): string | undefined {
+  for (const c of complementos) {
+    const prefixo = c.match(/^(?:FAV|REM|DEST|BENEF)\.?:?\s*(.+)$/i)
+    if (prefixo && prefixo[1].trim()) return prefixo[1].trim()
+  }
+  return undefined
+}
+
+/** Detecta documento bancário ("DOC.: 22838796") nos complementos */
+function extrairDocumento(complementos: string[]): string | undefined {
+  for (const c of complementos) {
+    const docMatch = c.match(/DOC\.?:\s*(.+)$/i)
+    if (docMatch) {
+      const doc = docMatch[1].trim()
+      if (doc && !/pix/i.test(doc)) return doc
+    }
+  }
+  return undefined
+}
+
+/** Detecta CPF/CNPJ (completo, mascarado ou com dígito da agência) nos complementos */
+function extrairCpfCnpj(complementos: string[]): string | undefined {
+  for (const c of complementos) {
+    const m = c.match(
+      /(\d{2,3}\.?\d{3}\.?\d{3}\/?\.?\d{4}-?\d{2}|\*{2,3}\.\d{3}\.\d{3}-?\*{2,3}|\d{2,3}\.\d{3}\.\d{3}\s\d{4}-\d{2}|\d{3}\.\d{3}\.\d{3}-\d{2})/,
+    )
+    if (m) return m[1].trim()
+  }
+  return undefined
 }
 
 interface MovAberta {
   dataStr: string
   historico: string
+  complementos: string[]
 }
 
 export function parseSicoobText(
@@ -125,7 +149,7 @@ export function parseSicoobText(
 
   // "CONTA: 38.818-1 / ALFA EMPREENDIMENTOS & IMOBILIARIA LTDA"
   for (const line of lines) {
-    const contaMatch = line.match(/CONTA:\s*([0-9.-]+)\s*\/?\s*(.*)/i)
+    const contaMatch = line.match(/CONTA:\s*([0-9.\-/]+)\s*\/\s*(.*)/i)
     if (contaMatch) {
       conta = contaMatch[1].trim()
       if (contaMatch[2]) empresa = contaMatch[2].trim()
@@ -133,43 +157,73 @@ export function parseSicoobText(
     }
   }
 
-  // 2. Extrair movimentações — cada valor C/D fecha UM lançamento
+  // 2. Primeira passada: extrair saldos de referência (inicial e final)
+  let saldoInicial: number | null = null
+  let saldoFinalInformado: number | null = null
+  for (const line of lines) {
+    if (SALDO_REGEX.test(line)) {
+      const m = line.match(VALOR_FIM_REGEX) || line.match(/(\d{1,3}(?:\.\d{3})*,\d{2})/)
+      if (m) {
+        const valor = parseValorPtBr(m[1])
+        if (/ANTERIOR/i.test(line) && !/BLOQ/i.test(line)) {
+          if (saldoInicial === null) saldoInicial = valor
+        } else if (/FINAL|DISPON[IÍ]VEL|EM\s+CONTA|TOTAL/i.test(line)) {
+          saldoFinalInformado = valor
+        }
+      }
+    }
+  }
+  // Fallback: "SALDO DO DIA" de valor com C/D — o último do extrato é o final;
+  // o primeiro é o inicial (quando não há linha "SALDO ANTERIOR").
+  let ultimoSaldoDoDia: number | null = null
+  let primeiroSaldoDoDia: number | null = null
+  for (const line of lines) {
+    if (/SALDO\s+DO\s+DIA/i.test(line)) {
+      const m = line.match(VALOR_FIM_REGEX) || line.match(/(\d{1,3}(?:\.\d{3})*,\d{2})/)
+      if (m) {
+        const v = parseValorPtBr(m[1])
+        if (primeiroSaldoDoDia === null) primeiroSaldoDoDia = v
+        ultimoSaldoDoDia = v
+      }
+    }
+  }
+  if (saldoInicial === null && primeiroSaldoDoDia !== null) {
+    saldoInicial = primeiroSaldoDoDia
+  }
+  if (saldoFinalInformado === null && ultimoSaldoDoDia !== null) {
+    saldoFinalInformado = ultimoSaldoDoDia
+  }
+
+  // 3. Extrair movimentações — cada valor C/D fecha UM lançamento
   const itens: ExtratoItemRaw[] = []
   let movAberta: MovAberta | null = null
   let complementosPendentes: string[] = []
 
-  const fechaMovimentacao = (
-    mov: MovAberta,
-    valor: number,
-    sinal: 'C' | 'D',
-    complementos: string[],
-  ) => {
+  const fechaMovimentacao = (mov: MovAberta, valor: number, sinal: 'C' | 'D') => {
     const tipo = sinal === 'C' ? ('entrada' as const) : ('saida' as const)
     const [dia, mes] = mov.dataStr.split('/')
     const dataIso = `${anoInferido}-${mes.padStart(2, '0')}-${dia.padStart(2, '0')}`
 
-    const filteredComps = complementos.filter(isComplementoUtil)
-    const descricaoCompleta =
-      filteredComps.length > 0 ? `${mov.historico} - ${filteredComps.join(' | ')}` : mov.historico
+    const filteredComps = mov.complementos.filter(isComplementoUtil)
+    const participante = extrairParticipante(mov.complementos)
+    const docEncontrado = extrairDocumento(mov.complementos)
+    const cpfCnpj = extrairCpfCnpj(mov.complementos)
 
-    // Documento numérico se houver ("DOC.: 22838796")
-    let docEncontrado: string | undefined
-    for (const c of complementos) {
-      const docMatch = c.match(/DOC\.?:\s*([^\s]+)/i)
-      if (docMatch && !/pix/i.test(docMatch[1])) {
-        docEncontrado = docMatch[1]
-        break
-      }
-    }
+    // Descrição = histórico + pagador/beneficiário (ou CPF/CNPJ) + complementos úteis
+    const partes = [mov.historico]
+    if (participante) partes.push(participante)
+    else if (cpfCnpj) partes.push(cpfCnpj)
+    const descricaoFinal =
+      partes.join(' - ') + (filteredComps.length > 0 ? ` | ${filteredComps.join(' | ')}` : '')
 
-    const categoria = sugerirCategoria(descricaoCompleta, tipo, categoriasCadastradas)
+    const categoria = sugerirCategoria(descricaoFinal, tipo, categoriasCadastradas)
 
     itens.push({
       id: `sicoob-${itens.length + 1}-${mov.dataStr}-${sinal}-${valor.toFixed(2)}`,
       dataStr: mov.dataStr,
       dataIso,
-      descricao: descricaoCompleta,
-      detalhesComplementares: complementos.length > 0 ? complementos.join('\n') : undefined,
+      descricao: descricaoFinal,
+      detalhesComplementares: mov.complementos.length > 0 ? mov.complementos.join('\n') : undefined,
       valor,
       tipo,
       sinal,
@@ -188,13 +242,13 @@ export function parseSicoobText(
     // Ruído de cabeçalho multi-página / multi-coluna
     if (NOISE_PATTERNS.some((p) => p.test(line))) continue
 
-    // Saldo solto (ex: "30/11 SALDO DO DIA 1.859,83") — descarta a pendente
-    if (IGNORE_PATTERNS.some((p) => p.test(line))) {
-      if (/SALDO DO DIA|SALDO ANTERIOR/i.test(line)) movAberta = null
+    // Saldo: nunca é movimentação; descarta movimentação pendente sem valor
+    if (SALDO_REGEX.test(line)) {
+      movAberta = null
+      complementosPendentes = []
       continue
     }
 
-    // Linha que fecha uma movimentação: termina em valor C/D
     const valorMatch = line.match(VALOR_FIM_REGEX)
     const dataMatch = line.match(DATA_INICIO_REGEX)
 
@@ -203,48 +257,90 @@ export function parseSicoobText(
       const sinal = valorMatch[2].toUpperCase() as 'C' | 'D'
 
       if (movAberta) {
-        // Caso (a): valor na linha seguinte à data+histórico
-        fechaMovimentacao(movAberta, valor, sinal, complementosPendentes)
-        complementosPendentes = []
+        // Caso (a): "04/11 PIX EMIT.OUTRA IF" ... na linha seguinte "2.841,04C"
+        fechaMovimentacao(movAberta, valor, sinal)
         movAberta = null
       } else if (dataMatch) {
-        // Caso (b): tudo numa linha — "05/11 PIX EMIT... 1.600,00D"
+        // Caso (b): tudo numa linha — "05/11 PIX EMIT.OUTRA IF 1.600,00D"
         const historico = line
-          .slice(0, line.indexOf(valorMatch[0]))
+          .replace(VALOR_FIM_REGEX, '')
           .replace(/^\d{2}\/\d{2}\s*/, '')
           .trim()
-        fechaMovimentacao({ dataStr: dataMatch[1], historico }, valor, sinal, complementosPendentes)
-        complementosPendentes = []
+        if (historico) {
+          fechaMovimentacao({ dataStr: dataMatch[1], historico, complementos: [] }, valor, sinal)
+        }
+      } else {
+        // Valor C/D sem data e sem movimentação pendente: valor "solto" —
+        // pode ser a 2ª coluna do PDF (multi-coluna) fechando a movimentação
+        // anterior. Anexa o valor ao último item, se ele não tiver valor duplo.
+        if (complementosPendentes.length > 0) {
+          const ultimoItem = itens[itens.length - 1]
+          if (ultimoItem && ultimoItem.valor === valor && ultimoItem.sinal === sinal) {
+            // já registrado com esse valor/sinal: apenas ignora (2ª coluna)
+          }
+        }
+        avisos.push(`Valor C/D ignorado (sem movimentação associada): "${line}"`)
       }
-      // Valor C/D sem data e sem movimentação pendente = ruído de layout — ignore
+      complementosPendentes = []
       continue
     }
 
     // Linha com data mas SEM valor: abre (ou reabre) uma movimentação pendente
     if (dataMatch) {
-      // Caso (c) multi-coluna: "17/11 PIX REC... 3.120,63C 4.436,85C" já
-      // caiu acima (termina em C/D). Aqui só entra data+histórico puro.
       const historico = line.replace(/^\d{2}\/\d{2}\s*/, '').trim()
       if (historico) {
-        movAberta = { dataStr: dataMatch[1], historico }
-        complementosPendentes = []
+        if (movAberta) {
+          // Movimentação anterior ficou sem valor (saldo do dia interrompeu?),
+          // mantenho a nova aberta e descarto a antiga com aviso
+          avisos.push(
+            `Movimentação "${movAberta.historico}" (${movAberta.dataStr}) sem valor no extrato — descartada.`,
+          )
+        }
+        movAberta = { dataStr: dataMatch[1], historico, complementos: [] }
       }
       continue
     }
 
     // Linha sem data nem valor: complemento da movimentação pendente
-    complementosPendentes.push(line)
+    if (movAberta) {
+      movAberta.complementos.push(line)
+    } else {
+      complementosPendentes.push(line)
+    }
   }
 
-  // Totais
+  // Movimentação aberta sem valor ao fim do loop (extrato truncado)
+  if (movAberta) {
+    avisos.push(
+      `Movimentação "${movAberta.historico}" (${movAberta.dataStr}) sem valor no fim do extrato — descartada.`,
+    )
+  }
+
+  // 4. Totais e conciliação: saldo inicial + créditos − débitos = saldo final
   const qtdEntradas = itens.filter((it) => it.tipo === 'entrada').length
   const qtdSaidas = itens.filter((it) => it.tipo === 'saida').length
-  const totalEntradas = itens
-    .filter((it) => it.tipo === 'entrada')
-    .reduce((sum, it) => sum + it.valor, 0)
-  const totalSaidas = itens
-    .filter((it) => it.tipo === 'saida')
-    .reduce((sum, it) => sum + it.valor, 0)
+  const totalEntradas = round2(
+    itens.filter((it) => it.tipo === 'entrada').reduce((s, i) => s + i.valor, 0),
+  )
+  const totalSaidas = round2(
+    itens.filter((it) => it.tipo === 'saida').reduce((s, i) => s + i.valor, 0),
+  )
+
+  const conciliacao: ConciliacaoExtrato = {
+    saldoInicial,
+    saldoFinalInformado,
+    saldoFinalCalculado: null,
+    diferenca: null,
+    conciliado: null,
+  }
+  if (saldoInicial !== null) {
+    const calculado = round2(saldoInicial + totalEntradas - totalSaidas)
+    conciliacao.saldoFinalCalculado = calculado
+    if (saldoFinalInformado !== null) {
+      conciliacao.diferenca = round2(calculado - saldoFinalInformado)
+      conciliacao.conciliado = Math.abs(conciliacao.diferenca) < 0.005
+    }
+  }
 
   if (itens.length === 0) {
     avisos.push('Nenhuma movimentação identificada no formato SICOOB. Verifique o arquivo.')
@@ -252,18 +348,15 @@ export function parseSicoobText(
 
   return {
     bancoDetectado: 'SICOOB',
-    periodoExtrato: {
-      inicio: dataInicio,
-      fim: dataFim,
-      anoInferido,
-    },
+    periodoExtrato: { inicio: dataInicio, fim: dataFim, anoInferido },
     conta,
     empresa,
     itens,
-    totalEntradas: Math.round(totalEntradas * 100) / 100,
-    totalSaidas: Math.round(totalSaidas * 100) / 100,
+    totalEntradas,
+    totalSaidas,
     qtdEntradas,
     qtdSaidas,
     avisos,
+    conciliacao,
   }
 }

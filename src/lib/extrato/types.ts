@@ -1,4 +1,4 @@
-import { TransacaoCategoria, TransacaoTipo } from '@/types'
+import { TransacaoTipo } from '@/types'
 
 export interface ExtratoItemRaw {
   id: string
@@ -6,6 +6,10 @@ export interface ExtratoItemRaw {
   dataIso: string // YYYY-MM-DD
   descricao: string
   detalhesComplementares?: string
+  /** Nome do pagador (REM./FAV.) ou beneficiário, quando o extrato informa */
+  participante?: string
+  /** CPF/CNPJ do pagador ou beneficiário, quando disponível no extrato */
+  cpfCnpj?: string
   valor: number
   tipo: TransacaoTipo // 'entrada' | 'saida'
   sinal: 'C' | 'D'
@@ -16,6 +20,21 @@ export interface ExtratoItemRaw {
   isDuplicado: boolean
   motivoDuplicado?: string
   duplicadoComId?: string
+}
+
+/** Dados de conciliação extraídos do próprio extrato (PDF SICOOB) */
+export interface ConciliacaoExtrato {
+  saldoInicial: number | null
+  saldoFinalInformado: number | null
+  qtdCreditos: number
+  totalCreditos: number
+  qtdDebitos: number
+  totalDebitos: number
+  /** Detalhe da primeira divergência na cadeia de saldos diários, se houver */
+  detalheCadeia?: string
+  saldoFinalCalculado: number | null
+  diferenca: number | null // saldoFinalCalculado - saldoFinalInformado
+  conciliado: boolean | null // true/false; null = sem saldos para validar
 }
 
 export interface ExtratoParseResult {
@@ -33,6 +52,7 @@ export interface ExtratoParseResult {
   qtdEntradas: number
   qtdSaidas: number
   avisos: string[]
+  conciliacao?: ConciliacaoExtrato
 }
 
 /**
