@@ -121,6 +121,17 @@ interface MovAberta {
   dataStr: string
   historico: string
   complementos: string[]
+  /** 'normal' = aberta por linha "DD/MM HISTÓRICO"; 'autonomo' = valor C/D isolado */
+  origem?: 'normal' | 'autonomo'
+}
+
+/** Converte "DD/MM" para "YYYY-MM-DD" com o ano inferido (null se inválida). */
+function dataStrParaIso(dataStr: string, ano: number): string | null {
+  const [dia, mes] = dataStr.split('/')
+  const d = parseInt(dia, 10)
+  const m = parseInt(mes, 10)
+  if (isNaN(d) || isNaN(m) || d < 1 || d > 31 || m < 1 || m > 12) return null
+  return `${ano}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 }
 
 export function parseSicoobText(
@@ -206,11 +217,16 @@ export function parseSicoobText(
   // 3. Extrair movimentações — cada valor C/D fecha UM lançamento
   const itens: ExtratoItemRaw[] = []
   let movAberta: MovAberta | null = null
+  // Última data (DD/MM) vista em qualquer linha do corpo do extrato — usada pelo
+  // caso de lançamento autônomo (valor C/D isolado sem movimentação pendente).
+  let ultimaDataVista: string | null = null
 
   const fechaMovimentacao = (mov: MovAberta, valor: number, sinal: 'C' | 'D') => {
     const tipo = sinal === 'C' ? ('entrada' as const) : ('saida' as const)
-    const [dia, mes] = mov.dataStr.split('/')
-    const dataIso = `${anoInferido}-${mes.padStart(2, '0')}-${dia.padStart(2, '0')}`
+    const dataIso =
+      dataStrParaIso(mov.dataStr, anoInferido) ||
+      dataStrParaIso(dataInicio?.slice(0, 5) || '', anoInferido) ||
+      new Date().toISOString().slice(0, 10)
 
     const filteredComps = mov.complementos.filter(isComplementoUtil)
     const participante = extrairParticipante(mov.complementos)
@@ -231,7 +247,15 @@ export function parseSicoobText(
       dataStr: mov.dataStr,
       dataIso,
       descricao: descricaoFinal,
-      detalhesComplementares: mov.complementos.length > 0 ? mov.complementos.join('\n') : undefined,
+      detalhesComplementares:
+        mov.complementos.length > 0
+          ? mov.complementos.join('\n') +
+            (mov.origem === 'autonomo'
+              ? '\n(lançamento autônomo: valor C/D sem histórico no PDF)'
+              : '')
+          : mov.origem === 'autonomo'
+            ? '(lançamento autônomo: valor C/D sem histórico no PDF)'
+            : undefined,
       participante,
       cpfCnpj,
       valor,
@@ -261,6 +285,10 @@ export function parseSicoobText(
     const valorMatch = line.match(VALOR_FIM_REGEX)
     const dataMatch = line.match(DATA_INICIO_REGEX)
 
+    if (dataMatch) {
+      ultimaDataVista = dataMatch[1]
+    }
+
     if (valorMatch && dataMatch) {
       // Caso (b): tudo numa linha — "05/11 PIX EMIT.OUTRA IF 1.600,00D".
       // Regra 2: linha datada com valor é SEMPRE um lançamento novo e completo;
@@ -272,7 +300,15 @@ export function parseSicoobText(
         .replace(/^\d{2}\/\d{2}\s*/, '')
         .trim()
       if (historico) {
-        fechaMovimentacao({ dataStr: dataMatch[1], historico, complementos: [] }, valor, sinal)
+        if (dataStrParaIso(dataMatch[1], anoInferido)) {
+          fechaMovimentacao({ dataStr: dataMatch[1], historico, complementos: [] }, valor, sinal)
+        } else {
+          // Data inválida não é aceita: guarda com origem 'autonomo' (o valor
+          // se perde se descartado) e registra aviso.
+          avisos.push(
+            `Linha com data inválida ("${dataMatch[1]}") no extrato — verifique: "${line}".`,
+          )
+        }
       }
       continue
     }
@@ -293,13 +329,22 @@ export function parseSicoobText(
             dataStr: ultimaDataVista || '',
             historico: line.replace(VALOR_FIM_REGEX, '').trim(),
             complementos: [],
+            origem: 'autonomo',
           },
           valor,
           sinal,
         )
-        avisos.push(
-          `Valor ${valor.toFixed(2)}${sinal} sem histórico associado — importado como lançamento autônomo ("${line}").`,
-        )
+        if (!ultimaDataVista) {
+          // Sem data conhecida: mantém o lançamento (regra 3) com a data do
+          // primeiro dia do período do extrato (ou hoje), nunca descarta.
+          avisos.push(
+            `Valor ${valor.toFixed(2)}${sinal} sem histórico nem data no extrato — importado como lançamento autônomo com data do início do período ("${line}").`,
+          )
+        } else {
+          avisos.push(
+            `Valor ${valor.toFixed(2)}${sinal} sem histórico associado — importado como lançamento autônomo com a última data vista (${ultimaDataVista}) ("${line}").`,
+          )
+        }
       }
       continue
     }

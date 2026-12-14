@@ -38,6 +38,8 @@ import {
   CategoriaService,
   ExtratoCategoriasMapService,
   TransacaoServiceExtras,
+  BackupService,
+  isTransacaoImportadaSicoob,
 } from '@/services/imobService'
 import { round2 } from '@/lib/comissaoCalculator'
 import { processExtratoFile } from '@/lib/extrato/extratoProcessor'
@@ -200,7 +202,15 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
   // Conciliação do extrato (requisitos 6-8): saldo inicial + créditos − débitos
   // deve bater com o saldo final informado pelo banco — sem margem de centavos.
   const conciliacao = parseResult?.conciliacao
-  const conciliacaoValida = !conciliacao || conciliacao.conciliado !== false
+  // Bloqueio TOTAL da confirmação: exige saldo inicial E saldo final extraídos
+  // do PDF e diferença ZERO (nem 1 centavo). Sem esses dados, não há como
+  // validar a fórmula saldo inicial + créditos − débitos = saldo final.
+  const conciliacaoValida =
+    !conciliacao ||
+    (conciliacao.saldoInicial != null &&
+      conciliacao.saldoFinalInformado != null &&
+      conciliacao.diferenca != null &&
+      Math.abs(conciliacao.diferenca) < 0.005)
 
   const formatarDiferenca = (dif: number) => {
     const abs = formatMoedaPtBr(Math.abs(dif))
@@ -348,9 +358,34 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
 
     let criados = 0
     let erros = 0
+    let backupFeitos = 0
     const criadosComChave: Array<{ chave: string; transacaoId: string }> = []
 
     try {
+      // BACKUP PRÉ-IMPORTAÇÃO: espelha em `transacoes_backup` todos os
+      // lançamentos importados (marca SICOOB) que o mês de referência já tem e
+      // que este arquivo vai SUBSTITUIR (mesmo tipo+dia+valor). O mês é
+      // derivado da primeira data importada — nada é apagado aqui.
+      const meses = [
+        ...new Set(
+          selecionados.map((it) => {
+            const [, mes] = it.dataStr.split('/')
+            return `${anoCompetencia}-${(mes || '01').padStart(2, '0')}`
+          }),
+        ),
+      ].filter(Boolean)
+      const existentesParaBackup = transacoesExistentes.filter((t) => {
+        if (!isTransacaoImportadaSicoob(t)) return false
+        const mesRef = (t.data_competencia || t.data || '').slice(0, 7)
+        return meses.includes(mesRef)
+      })
+      if (existentesParaBackup.length > 0) {
+        backupFeitos = await BackupService.backupTransacoes(existentesParaBackup)
+        toast.info(
+          `Backup pré-importação: ${backupFeitos} lançamento(s) importado(s) espelhado(s) em transacoes_backup antes da substituição.`,
+        )
+      }
+
       for (let i = 0; i < selecionados.length; i++) {
         const item = selecionados[i]
 
@@ -395,6 +430,11 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
         toast.success(
           `${criados} lançamento${criados > 1 ? 's importados' : ' importado'} com sucesso no Fluxo de Caixa!`,
         )
+        if (backupFeitos > 0) {
+          toast.info(
+            `${backupFeitos} lançamento(s) anterior(es) espelhado(s) em transacoes_backup antes da substituição.`,
+          )
+        }
         await reaplicarCategoriasMapa(criadosComChave)
         onSuccess()
         handleClose()
@@ -722,7 +762,11 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
                       >
                         {conciliacaoValida
                           ? 'Saldo inicial + créditos − débitos = saldo final'
-                          : 'Divergência detectada'}
+                          : conciliacao.saldoInicial == null
+                            ? 'Saldo inicial não extraído do PDF'
+                            : conciliacao.saldoFinalInformado == null
+                              ? 'Saldo final não extraído do PDF'
+                              : 'Divergência detectada'}
                       </div>
                     </div>
                   </div>
@@ -731,7 +775,12 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
                       <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
                       <div className="text-xs text-red-300">
                         <p className="font-bold mb-0.5">Relatório da divergência:</p>
-                        {conciliacao.saldoFinalInformado == null ? (
+                        {conciliacao.saldoInicial == null ? (
+                          <p>
+                            O saldo inicial não foi encontrado no extrato. Importação bloqueada até
+                            que seja possível validar a conciliação.
+                          </p>
+                        ) : conciliacao.saldoFinalInformado == null ? (
                           <p>
                             O saldo final não foi encontrado no extrato. Importação bloqueada até
                             que seja possível validar a conciliação.

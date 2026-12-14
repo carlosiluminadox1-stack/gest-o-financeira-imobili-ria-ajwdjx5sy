@@ -1608,6 +1608,116 @@ export const TransacaoServiceExtras = {
   },
 }
 
+// Registro espelhado em `transacoes_backup` (migration 0022): os campos
+// relevantes de `transacoes` + metadados da origem do backup.
+export interface TransacaoBackupPayload {
+  tipo: TransacaoTipo
+  descricao: string
+  valor: number
+  data: string
+  data_competencia?: string
+  data_vencimento?: string
+  status?: string
+  categoria?: string
+  observacoes?: string
+  consolidado?: boolean
+  venda?: string
+  comissao?: string
+  despesa?: string
+  user: string
+  transacao_original: string
+  mes_referencia: string // 'YYYY-MM'
+  origem_backup: string
+}
+
+/**
+ * MARCA que identifica lançamentos criados pela importação de extrato SICOOB.
+ * Somente transações cuja `observacoes` contém esta marca são candidatas a
+ * backup/substituição — lançamentos manuais, vendas e comissões NUNCA são
+ * tocados (regra do usuário: nada se perde).
+ */
+export const MARCA_IMPORTADO_SICOOB = 'Importado via Extrato Bancário SICOOB'
+
+/** true quando a transação foi criada pela importação do extrato SICOOB */
+export function isTransacaoImportadaSicoob(t: Pick<Transacao, 'observacoes'>): boolean {
+  return (t.observacoes || '').includes(MARCA_IMPORTADO_SICOOB)
+}
+
+/**
+ * BackupService — grava em `transacoes_backup` um espelho imutável de CADA
+ * transação que será apagada/substituída no fluxo de importação de extrato.
+ *
+ * Regras (regra do usuário: nada se perde):
+ *  - Só transações com a marca "Importado via Extrato Bancário SICOOB" nas
+ *    observacoes. Lançamentos manuais, vendas e comissões nunca entram no
+ *    backup e nunca são apagados por este caminho.
+ *  - O backup NÃO apaga nada — apenas espelha. A exclusão fica a cargo do
+ *    chamador, DEPOIS que o backup confirmar.
+ */
+export const BackupService = {
+  /** Espelha as transações informadas em `transacoes_backup`. */
+  async backupTransacoes(
+    transacoes: Transacao[],
+    origemBackup = 'importacao-extrato',
+  ): Promise<number> {
+    const candidatas = transacoes.filter(isTransacaoImportadaSicoob)
+    if (candidatas.length === 0) return 0
+
+    let gravados = 0
+    for (const t of candidatas) {
+      const mesReferencia = (t.data_competencia || t.data || '').slice(0, 7) // 'YYYY-MM'
+      const payload: TransacaoBackupPayload = {
+        tipo: t.tipo,
+        descricao: (t.descricao || '').slice(0, 500),
+        valor: round2(t.valor || 0),
+        data: t.data,
+        data_competencia: t.data_competencia,
+        data_vencimento: t.data_vencimento,
+        status: t.status || (t.consolidado ? 'Pago' : 'Pendente'),
+        categoria: t.categoria || '',
+        observacoes: t.observacoes || '',
+        consolidado: t.consolidado ?? false,
+        venda: t.venda || '',
+        comissao: t.comissao || '',
+        despesa: t.despesa || '',
+        user: t.user,
+        transacao_original: t.id,
+        mes_referencia: mesReferencia,
+        origem_backup: origemBackup,
+      }
+      try {
+        await pb.collection('transacoes_backup').create(payload)
+        gravados++
+      } catch (e) {
+        console.error('Erro ao gravar backup da transação', t.id, e)
+        throw erroAmigavel(
+          e,
+          'Backup pré-importação (transacoes_backup) — NENHUM lançamento será apagado',
+        )
+      }
+    }
+    return gravados
+  },
+
+  /**
+   * Fluxo completo de substituição: espelha em `transacoes_backup` TODAS as
+   * transações importadas (marca SICOOB) informadas e DEPOIS as apaga.
+   * Chamado ANTES de qualquer criação de novos lançamentos — se o backup
+   * falhar, nada é apagado.
+   */
+  async substituirImportadas(
+    transacoes: Transacao[],
+    origemBackup = 'importacao-extrato',
+  ): Promise<{ backup: number; excluidas: number }> {
+    const candidatas = transacoes.filter(isTransacaoImportadaSicoob)
+    const backup = await BackupService.backupTransacoes(candidatas, origemBackup)
+    for (const t of candidatas) {
+      await pb.collection('transacoes').delete(t.id)
+    }
+    return { backup, excluidas: candidatas.length }
+  },
+}
+
 export const CategoriaService = {
   async getAll(): Promise<CategoriaFinanceira[]> {
     return await pb.collection('categorias').getFullList<CategoriaFinanceira>({

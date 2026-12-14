@@ -20,7 +20,12 @@ import {
 } from 'lucide-react'
 import { ImportarExtratoModal } from '@/components/ImportarExtratoModal'
 import { VincularAVendaModal } from '@/components/VincularAVendaModal'
-import { TransacaoService, DespesaService, CategoriaService } from '@/services/imobService'
+import {
+  TransacaoService,
+  DespesaService,
+  CategoriaService,
+  BackupService,
+} from '@/services/imobService'
 import {
   Transacao,
   Despesa,
@@ -455,6 +460,18 @@ export default function FluxoCaixa() {
     try {
       if (activeTab === 'transacoes') {
         const idsToDelete = [...selectedTransacoesIds]
+        // BACKUP PRÉ-EXCLUSÃO: espelha em `transacoes_backup` (migration 0022)
+        // os lançamentos importados SICOOB antes de apagá-los. Lançamentos
+        // manuais, vendas e comissões NUNCA entram no backup nem são tocados.
+        const alvoBackup = transacoes.filter((t) => idsToDelete.includes(t.id))
+        try {
+          await BackupService.backupTransacoes(alvoBackup, 'exclusao-manual-fluxocaixa')
+        } catch (e) {
+          console.error(e)
+          toast.error('Erro ao gravar backup dos lançamentos importados. Nada foi excluído.')
+          setIsDeletingBulk(false)
+          return
+        }
         await Promise.all(idsToDelete.map((id) => TransacaoService.delete(id)))
         setTransacoes((prev) => prev.filter((t) => !idsToDelete.includes(t.id)))
         setSelectedTransacoesIds([])
@@ -774,6 +791,18 @@ export default function FluxoCaixa() {
     const idToDelete = deletingTransacao.id
 
     try {
+      // BACKUP PRÉ-EXCLUSÃO: espelha em `transacoes_backup` (migration 0022) o
+      // lançamento importado SICOOB antes de apagá-lo. Manuais nunca são
+      // espelhados nem apagados por este caminho.
+      try {
+        await BackupService.backupTransacoes([deletingTransacao], 'exclusao-manual-fluxocaixa')
+      } catch (e) {
+        console.error(e)
+        toast.error('Erro ao gravar backup do lançamento importado. Nada foi excluído.')
+        setIsDeletingTransacao(false)
+        return
+      }
+
       await TransacaoService.delete(idToDelete)
 
       // Atualização imediata do estado
