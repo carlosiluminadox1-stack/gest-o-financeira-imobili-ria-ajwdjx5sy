@@ -12,15 +12,18 @@ import { round2 } from '@/lib/comissaoCalculator'
  * novembro/2026 (fonte verdade, não amostras). Regras fundamentais:
  *
  *  1. CADA movimentação "DD/MM HISTÓRICO ... VALOR C|D" é UM lançamento
- *     individual. O valor com C/D é o que FECHA a movimentação aberta mais
- *     recente — nunca mesclar linhas vizinhas, nunca somar valores.
- *  2. Cabeçalhos, rodapés, "SALDO DO DIA", "SALDO ANTERIOR", "SALDO DISPONÍVEL",
+ *     individual. Nunca mesclar linhas vizinhas, nunca somar valores.
+ *  2. Linha datada COM valor é sempre um lançamento NOVO e completo — nunca
+ *     consome a movimentação pendente anterior (isso mesclaria dois
+ *     lançamentos e perderia o histórico de um deles).
+ *  3. Valor C/D ISOLADO fecha a movimentação pendente MAIS RECENTE (padrão
+ *     SISBR: histórico numa linha, valor na seguinte). Se não houver pendente,
+ *     o valor vira um lançamento autônomo — NUNCA é descartado.
+ *  4. Cabeçalhos, rodapés, "SALDO DO DIA", "SALDO ANTERIOR", "SALDO DISPONÍVEL",
  *     resumo e quebras de página JAMAIS viram movimentação.
- *  3. Nenhuma movimentação válida é descartada: toda linha de data abre
- *     movimentação, todo valor C/D fecha uma.
- *  4. Conciliação obrigatória: saldo inicial + créditos − débitos = saldo final.
+ *  5. Conciliação obrigatória: saldo inicial + créditos − débitos = saldo final.
  *     Qualquer divergência, mesmo de 1 centavo, marca `conciliado = false`.
- *  5. Cada item carrega: data, descrição completa, pagador/beneficiário,
+ *  6. Cada item carrega: data, descrição completa, pagador/beneficiário,
  *     CPF/CNPJ (quando disponível), valor, natureza C/D e documento bancário.
  */
 
@@ -258,28 +261,45 @@ export function parseSicoobText(
     const valorMatch = line.match(VALOR_FIM_REGEX)
     const dataMatch = line.match(DATA_INICIO_REGEX)
 
+    if (valorMatch && dataMatch) {
+      // Caso (b): tudo numa linha — "05/11 PIX EMIT.OUTRA IF 1.600,00D".
+      // Regra 2: linha datada com valor é SEMPRE um lançamento novo e completo;
+      // nunca consome a pendente anterior (o valor isolado mais adiante fecha-a).
+      const valor = parseValorPtBr(valorMatch[1])
+      const sinal = valorMatch[2].toUpperCase() as 'C' | 'D'
+      const historico = line
+        .replace(VALOR_FIM_REGEX, '')
+        .replace(/^\d{2}\/\d{2}\s*/, '')
+        .trim()
+      if (historico) {
+        fechaMovimentacao({ dataStr: dataMatch[1], historico, complementos: [] }, valor, sinal)
+      }
+      continue
+    }
+
     if (valorMatch) {
+      // Caso (a): "04/11 PIX EMIT.OUTRA IF" + complementos, valor na linha seguinte
       const valor = parseValorPtBr(valorMatch[1])
       const sinal = valorMatch[2].toUpperCase() as 'C' | 'D'
 
       if (movAberta) {
-        // Caso (a): "04/11 PIX EMIT.OUTRA IF" + complementos, valor na linha seguinte
         fechaMovimentacao(movAberta, valor, sinal)
         movAberta = null
-      } else if (dataMatch) {
-        // Caso (b): tudo numa linha — "05/11 PIX EMIT.OUTRA IF 1.600,00D"
-        const historico = line
-          .replace(VALOR_FIM_REGEX, '')
-          .replace(/^\d{2}\/\d{2}\s*/, '')
-          .trim()
-        if (historico) {
-          fechaMovimentacao({ dataStr: dataMatch[1], historico, complementos: [] }, valor, sinal)
-        }
       } else {
-        // Valor C/D sem data e sem movimentação pendente: normalmente é a 2ª
-        // coluna do PDF (multi-coluna) repetindo o valor já registrado. Não
-        // cria lançamento novo (regra 4: nunca mesclar valores diferentes).
-        avisos.push(`Valor C/D ignorado (sem movimentação associada): "${line}"`)
+        // Valor C/D isolado sem pendente: vira lançamento autônomo —
+        // NUNCA é descartado (regra 3: nenhuma movimentação se perde).
+        fechaMovimentacao(
+          {
+            dataStr: ultimaDataVista || '',
+            historico: line.replace(VALOR_FIM_REGEX, '').trim(),
+            complementos: [],
+          },
+          valor,
+          sinal,
+        )
+        avisos.push(
+          `Valor ${valor.toFixed(2)}${sinal} sem histórico associado — importado como lançamento autônomo ("${line}").`,
+        )
       }
       continue
     }
@@ -289,9 +309,12 @@ export function parseSicoobText(
       const historico = line.replace(/^\d{2}\/\d{2}\s*/, '').trim()
       if (historico) {
         if (movAberta) {
-          // Movimentação anterior ficou sem valor (saldo do dia interrompeu?)
+          // Data nova com pendente aberto: cada "DD/MM HISTÓRICO" do SISBR é
+          // uma movimentação DISTINTA. A anterior não ganhou valor no extrato
+          // (linha de valor perdida na geração do PDF) — não se inventa valor:
+          // ela é descartada com aviso e a nova movimentação é aberta.
           avisos.push(
-            `Movimentação "${movAberta.historico}" (${movAberta.dataStr}) sem valor no extrato — descartada.`,
+            `Movimentação "${movAberta.historico}" (${movAberta.dataStr}) não possui valor no extrato — não importada.`,
           )
         }
         movAberta = { dataStr: dataMatch[1], historico, complementos: [] }
