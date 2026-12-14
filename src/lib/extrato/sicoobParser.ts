@@ -8,17 +8,20 @@ import {
 import { round2 } from '@/lib/comissaoCalculator'
 
 /**
- * Parser do extrato SICOOB (SISBR), calibrado contra o PDF REAL
- * (novembro/2026). Regras fundamentais:
+ * Parser do extrato SICOOB (SISBR), calibrado contra o PDF REAL de
+ * novembro/2026 (fonte verdade, não amostras). Regras fundamentais:
  *
  *  1. CADA movimentação "DD/MM HISTÓRICO ... VALOR C|D" é UM lançamento
  *     individual. O valor com C/D é o que FECHA a movimentação aberta mais
  *     recente — nunca mesclar linhas vizinhas, nunca somar valores.
- *  2. Cabeçalhos, rodapés, "SALDO DO DIA", "SALDO ANTERIOR", resumo e
- *     quebras de página JAMAIS viram movimentação.
+ *  2. Cabeçalhos, rodapés, "SALDO DO DIA", "SALDO ANTERIOR", "SALDO DISPONÍVEL",
+ *     resumo e quebras de página JAMAIS viram movimentação.
  *  3. Nenhuma movimentação válida é descartada: toda linha de data abre
  *     movimentação, todo valor C/D fecha uma.
- *  4. Conciliação: saldo inicial + créditos − débitos = saldo final.
+ *  4. Conciliação obrigatória: saldo inicial + créditos − débitos = saldo final.
+ *     Qualquer divergência, mesmo de 1 centavo, marca `conciliado = false`.
+ *  5. Cada item carrega: data, descrição completa, pagador/beneficiário,
+ *     CPF/CNPJ (quando disponível), valor, natureza C/D e documento bancário.
  */
 
 const DATA_INICIO_REGEX = /^(\d{2}\/\d{2})\b/
@@ -94,7 +97,7 @@ function extrairDocumento(complementos: string[]): string | undefined {
     const docMatch = c.match(/DOC\.?:\s*(.+)$/i)
     if (docMatch) {
       const doc = docMatch[1].trim()
-      if (doc && !/pix/i.test(doc)) return doc
+      if (doc && !/^pix$/i.test(doc)) return doc
     }
   }
   return undefined
@@ -157,29 +160,32 @@ export function parseSicoobText(
     }
   }
 
-  // 2. Primeira passada: extrair saldos de referência (inicial e final)
+  // 2. Primeira passada: extrair saldos de referência (inicial e final).
+  //    O PDF SISBR traz "( - ) SALDO ANTERIOR: 4.164,21C" no topo do RESUMO e
+  //    "( + ) SALDO EM CONTA / (=) SALDO DISPONÍVEL" no fim; também traz
+  //    "SALDO DO DIA" diário — o último fecha o mês.
   let saldoInicial: number | null = null
   let saldoFinalInformado: number | null = null
+  const regexSaldoValor = /(\d{1,3}(?:\.\d{3})*,\d{2})\s*([CD])?/i
+
   for (const line of lines) {
-    if (SALDO_REGEX.test(line)) {
-      const m = line.match(VALOR_FIM_REGEX) || line.match(/(\d{1,3}(?:\.\d{3})*,\d{2})/)
-      if (m) {
-        const valor = parseValorPtBr(m[1])
-        if (/ANTERIOR/i.test(line) && !/BLOQ/i.test(line)) {
-          if (saldoInicial === null) saldoInicial = valor
-        } else if (/FINAL|DISPON[IÍ]VEL|EM\s+CONTA|TOTAL/i.test(line)) {
-          saldoFinalInformado = valor
-        }
-      }
+    if (!SALDO_REGEX.test(line)) continue
+    const m = line.match(regexSaldoValor)
+    if (!m) continue
+    const valor = parseValorPtBr(m[1])
+    if (/ANTERIOR/i.test(line) && !/BLOQ/i.test(line)) {
+      if (saldoInicial === null) saldoInicial = valor
+    } else if (/FINAL|DISPON[IÍ]VEL|EM\s+CONTA|TOTAL/i.test(line)) {
+      saldoFinalInformado = valor
     }
   }
-  // Fallback: "SALDO DO DIA" de valor com C/D — o último do extrato é o final;
-  // o primeiro é o inicial (quando não há linha "SALDO ANTERIOR").
+  // Fallback: quando não há "SALDO ANTERIOR", o primeiro "SALDO DO DIA" com
+  // valor é o inicial e o último é o final.
   let ultimoSaldoDoDia: number | null = null
   let primeiroSaldoDoDia: number | null = null
   for (const line of lines) {
     if (/SALDO\s+DO\s+DIA/i.test(line)) {
-      const m = line.match(VALOR_FIM_REGEX) || line.match(/(\d{1,3}(?:\.\d{3})*,\d{2})/)
+      const m = line.match(regexSaldoValor)
       if (m) {
         const v = parseValorPtBr(m[1])
         if (primeiroSaldoDoDia === null) primeiroSaldoDoDia = v
@@ -197,7 +203,6 @@ export function parseSicoobText(
   // 3. Extrair movimentações — cada valor C/D fecha UM lançamento
   const itens: ExtratoItemRaw[] = []
   let movAberta: MovAberta | null = null
-  let complementosPendentes: string[] = []
 
   const fechaMovimentacao = (mov: MovAberta, valor: number, sinal: 'C' | 'D') => {
     const tipo = sinal === 'C' ? ('entrada' as const) : ('saida' as const)
@@ -224,6 +229,8 @@ export function parseSicoobText(
       dataIso,
       descricao: descricaoFinal,
       detalhesComplementares: mov.complementos.length > 0 ? mov.complementos.join('\n') : undefined,
+      participante,
+      cpfCnpj,
       valor,
       tipo,
       sinal,
@@ -245,7 +252,6 @@ export function parseSicoobText(
     // Saldo: nunca é movimentação; descarta movimentação pendente sem valor
     if (SALDO_REGEX.test(line)) {
       movAberta = null
-      complementosPendentes = []
       continue
     }
 
@@ -257,7 +263,7 @@ export function parseSicoobText(
       const sinal = valorMatch[2].toUpperCase() as 'C' | 'D'
 
       if (movAberta) {
-        // Caso (a): "04/11 PIX EMIT.OUTRA IF" ... na linha seguinte "2.841,04C"
+        // Caso (a): "04/11 PIX EMIT.OUTRA IF" + complementos, valor na linha seguinte
         fechaMovimentacao(movAberta, valor, sinal)
         movAberta = null
       } else if (dataMatch) {
@@ -270,18 +276,11 @@ export function parseSicoobText(
           fechaMovimentacao({ dataStr: dataMatch[1], historico, complementos: [] }, valor, sinal)
         }
       } else {
-        // Valor C/D sem data e sem movimentação pendente: valor "solto" —
-        // pode ser a 2ª coluna do PDF (multi-coluna) fechando a movimentação
-        // anterior. Anexa o valor ao último item, se ele não tiver valor duplo.
-        if (complementosPendentes.length > 0) {
-          const ultimoItem = itens[itens.length - 1]
-          if (ultimoItem && ultimoItem.valor === valor && ultimoItem.sinal === sinal) {
-            // já registrado com esse valor/sinal: apenas ignora (2ª coluna)
-          }
-        }
+        // Valor C/D sem data e sem movimentação pendente: normalmente é a 2ª
+        // coluna do PDF (multi-coluna) repetindo o valor já registrado. Não
+        // cria lançamento novo (regra 4: nunca mesclar valores diferentes).
         avisos.push(`Valor C/D ignorado (sem movimentação associada): "${line}"`)
       }
-      complementosPendentes = []
       continue
     }
 
@@ -290,8 +289,7 @@ export function parseSicoobText(
       const historico = line.replace(/^\d{2}\/\d{2}\s*/, '').trim()
       if (historico) {
         if (movAberta) {
-          // Movimentação anterior ficou sem valor (saldo do dia interrompeu?),
-          // mantenho a nova aberta e descarto a antiga com aviso
+          // Movimentação anterior ficou sem valor (saldo do dia interrompeu?)
           avisos.push(
             `Movimentação "${movAberta.historico}" (${movAberta.dataStr}) sem valor no extrato — descartada.`,
           )
@@ -304,8 +302,6 @@ export function parseSicoobText(
     // Linha sem data nem valor: complemento da movimentação pendente
     if (movAberta) {
       movAberta.complementos.push(line)
-    } else {
-      complementosPendentes.push(line)
     }
   }
 
@@ -328,7 +324,11 @@ export function parseSicoobText(
 
   const conciliacao: ConciliacaoExtrato = {
     saldoInicial,
-    saldoFinalInformado,
+    saldoFinalInformado: saldoFinalInformado,
+    qtdCreditos: qtdEntradas,
+    totalCreditos: totalEntradas,
+    qtdDebitos: qtdSaidas,
+    totalDebitos: totalSaidas,
     saldoFinalCalculado: null,
     diferenca: null,
     conciliado: null,

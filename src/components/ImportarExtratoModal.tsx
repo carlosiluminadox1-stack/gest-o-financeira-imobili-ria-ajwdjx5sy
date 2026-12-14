@@ -694,8 +694,8 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
                         Saldo Final do Extrato
                       </div>
                       <div className="text-sm font-bold text-white font-mono">
-                        {conciliacao.saldoFinalExtrato != null
-                          ? formatMoedaPtBr(conciliacao.saldoFinalExtrato)
+                        {conciliacao.saldoFinalInformado != null
+                          ? formatMoedaPtBr(conciliacao.saldoFinalInformado)
                           : '—'}
                       </div>
                     </div>
@@ -707,7 +707,7 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
                           conciliacaoValida ? 'text-emerald-400' : 'text-red-400'
                         }`}
                       >
-                        {conciliacao.saldoFinalExtrato != null
+                        {conciliacao.saldoFinalInformado != null
                           ? formatarDiferenca(conciliacao.diferenca)
                           : '—'}
                       </div>
@@ -731,7 +731,7 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
                       <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
                       <div className="text-xs text-red-300">
                         <p className="font-bold mb-0.5">Relatório da divergência:</p>
-                        {conciliacao.saldoFinalExtrato == null ? (
+                        {conciliacao.saldoFinalInformado == null ? (
                           <p>
                             O saldo final não foi encontrado no extrato. Importação bloqueada até
                             que seja possível validar a conciliação.
@@ -741,7 +741,7 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
                             Saldo inicial + Total de créditos − Total de débitos ={' '}
                             <strong>{formatMoedaPtBr(conciliacao.saldoFinalCalculado)}</strong>, mas
                             o extrato informa{' '}
-                            <strong>{formatMoedaPtBr(conciliacao.saldoFinalExtrato)}</strong>.
+                            <strong>{formatMoedaPtBr(conciliacao.saldoFinalInformado)}</strong>.
                             Diferença de <strong>{formatarDiferenca(conciliacao.diferenca)}</strong>{' '}
                             —{' '}
                             {conciliacao.diferenca > 0
