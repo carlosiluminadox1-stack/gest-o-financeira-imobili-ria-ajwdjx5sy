@@ -1,4 +1,4 @@
-import { TransacaoTipo } from '@/types'
+import { TransacaoCategoria, TransacaoTipo } from '@/types'
 
 export interface ExtratoItemRaw {
   id: string
