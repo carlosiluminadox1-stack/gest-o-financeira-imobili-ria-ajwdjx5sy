@@ -59,12 +59,21 @@ describe('parser SICOOB sobre o PDF REAL de novembro/2026', () => {
       ...refCreditos.filter((v) => !creditos.some((i) => Math.abs(i.valor - v) < 0.005)),
       ...refDebitos.filter((v) => !debitos.some((i) => Math.abs(i.valor - v) < 0.005)),
     ]
+    // Diagnóstico detalhado: lista TODAS as movimentações extraídas (para
+    // comparar com o extrato) e os avisos do parser (motivo das perdas).
+    console.log('[diag] === ITENS EXTRAÍDOS ===')
+    result.itens.forEach((i, idx) =>
+      console.log(
+        `[diag] ${String(idx + 1).padStart(2, '0')} ${i.dataStr} ${i.sinal} ${i.valor.toFixed(2).padStart(9)} ${i.descricao.slice(0, 70)}`,
+      ),
+    )
+    console.log('[diag] === AVISOS DO PARSER ===')
+    if (result.avisos.length === 0) console.log('[diag] (nenhum aviso)')
+    result.avisos.forEach((a) => console.log(`[diag] aviso: ${a}`))
+    console.log('[diag] === LINHAS DO TEXTO REAL (para confronto) ===')
+    fullText.split('\n').forEach((l, idx) => console.log(`[diag] L${String(idx + 1).padStart(3, '0')}: ${l}`))
     if (faltando.length > 0) {
       console.log('[diag] FALTANDO:', faltando.join(', '))
-      console.log(
-        '[diag] extraídos:',
-        result.itens.map((i) => `${i.dataStr} ${i.sinal} ${i.valor}`).join(' · '),
-      )
     }
     expect(faltando).toHaveLength(0)
   })
