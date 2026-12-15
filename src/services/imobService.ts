@@ -17,6 +17,7 @@ import {
   SituacaoRecebimento,
   CategoriaFinanceira,
   CategoriaTipo,
+  ImportacaoExtrato,
 } from '@/types'
 import type { ExtratoCategoriasMap } from '@/types/extratoCategoriasMap'
 import { calcularDivisaoComissao, round2 } from '@/lib/comissaoCalculator'
@@ -1715,6 +1716,22 @@ export const BackupService = {
       await pb.collection('transacoes').delete(t.id)
     }
     return { backup, excluidas: candidatas.length }
+  },
+}
+
+/**
+ * ImportacoesExtratoService — histórico de importações de extrato (ETAPA 2,
+ * coleção `importacoes_extrato`, migration 0023). O app só CRIA registros;
+ * update/delete são bloqueados por regra de coleção (histórico de auditoria).
+ */
+export const ImportacoesExtratoService = {
+  async getAll(): Promise<ImportacaoExtrato[]> {
+    return await pb.collection('importacoes_extrato').getFullList<ImportacaoExtrato>({
+      sort: '-created',
+    })
+  },
+  async create(data: Partial<ImportacaoExtrato>): Promise<ImportacaoExtrato> {
+    return await pb.collection('importacoes_extrato').create<ImportacaoExtrato>(data)
   },
 }
 

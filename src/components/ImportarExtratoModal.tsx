@@ -39,8 +39,11 @@ import {
   ExtratoCategoriasMapService,
   TransacaoServiceExtras,
   BackupService,
+  ImportacoesExtratoService,
   isTransacaoImportadaSicoob,
 } from '@/services/imobService'
+import { normalizeDate } from '@/lib/extrato/csvTableParser'
+import { StatusConciliacaoImportacao } from '@/types'
 import { round2 } from '@/lib/comissaoCalculator'
 import { processExtratoFile } from '@/lib/extrato/extratoProcessor'
 import { detectarDuplicados } from '@/lib/extrato/duplicateDetector'
@@ -297,8 +300,24 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
       valorSaidas,
       saldo,
       duplicadosCount: itens.filter((i) => i.isDuplicado).length,
+      qtdConferencia: itens.filter(
+        (i) =>
+          i.isDuplicado &&
+          (i.motivoDuplicado === 'aguardando conferência' ||
+            i.motivoDuplicado?.startsWith('Mesma data')),
+      ).length,
     }
   }, [itens])
+
+  // ETAPA 2 — status de conciliação com três cores:
+  //   Verde: conciliado, sem divergências.
+  //   Vermelho: divergência identificada (importação bloqueada).
+  //   Amarelo: conciliação bate, mas há itens aguardando conferência manual.
+  const statusConciliacao: StatusConciliacaoImportacao = !conciliacaoValida
+    ? 'Divergente'
+    : estatisticas.qtdConferencia > 0
+      ? 'AguardandoConferencia'
+      : 'Conciliado'
 
   // Reaplica, por casamento tipo + dia + valor, as categorias salvas no mapa
   // (migration 0021) nos lançamentos recém-importados. Só categoria — nunca
@@ -427,6 +446,39 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
       }
 
       if (criados > 0) {
+        // ETAPA 2 — registra a importação no histórico (importacoes_extrato)
+        try {
+          const diferenca = conciliacao?.diferenca ?? null
+          await ImportacoesExtratoService.create({
+            nome_arquivo: file?.name || 'desconhecido',
+            conta: parseResult?.conta || undefined,
+            banco: parseResult?.bancoDetectado || undefined,
+            periodo_inicio: parseResult?.periodoExtrato?.inicio || undefined,
+            periodo_fim: parseResult?.periodoExtrato?.fim || undefined,
+            meses_referencia: meses.join(', '),
+            qtd_movimentacoes: selecionados.length,
+            qtd_importadas: criados,
+            qtd_duplicados: estatisticas.duplicadosCount,
+            qtd_conferencia: estatisticas.qtdConferencia,
+            total_entradas: round2(estatisticas.valorEntradas),
+            total_saidas: round2(estatisticas.valorSaidas),
+            saldo_inicial: conciliacao?.saldoInicial ?? null,
+            saldo_final_informado: conciliacao?.saldoFinalInformado ?? null,
+            saldo_final_calculado: conciliacao?.saldoFinalCalculado ?? null,
+            diferenca,
+            status: statusConciliacao,
+            divergencias:
+              diferenca != null && Math.abs(diferenca) >= 0.005
+                ? `Divergência de ${formatMoedaPtBr(Math.abs(diferenca))} entre o saldo calculado e o informado pelo banco.`
+                : estatisticas.qtdConferencia > 0
+                  ? `${estatisticas.qtdConferencia} movimentação(ões) aguardando conferência manual (mesma data+valor+natureza de lançamento existente).`
+                  : '',
+            transacoes_ids: criadosComChave.map((c) => c.transacaoId),
+          })
+        } catch (e) {
+          console.warn('Erro ao registrar histórico de importação:', e)
+        }
+
         toast.success(
           `${criados} lançamento${criados > 1 ? 's importados' : ' importado'} com sucesso no Fluxo de Caixa!`,
         )
@@ -683,13 +735,19 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
                     <h4 className="text-xs font-bold text-white uppercase tracking-wide">
                       Prévia da Conciliação
                     </h4>
-                    {conciliacaoValida ? (
+                    {statusConciliacao === 'Conciliado' && (
                       <Badge className="bg-emerald-500/15 text-emerald-400 border-emerald-500/30 text-[10px]">
-                        Conciliado
+                        ● Conciliado (verde)
                       </Badge>
-                    ) : (
+                    )}
+                    {statusConciliacao === 'Divergente' && (
                       <Badge className="bg-red-500/15 text-red-400 border-red-500/30 text-[10px]">
-                        Divergente
+                        ● Divergente (vermelho)
+                      </Badge>
+                    )}
+                    {statusConciliacao === 'AguardandoConferencia' && (
+                      <Badge className="bg-amber-500/15 text-amber-400 border-amber-500/30 text-[10px]">
+                        ● Aguardando conferência (amarelo)
                       </Badge>
                     )}
                   </div>
@@ -800,6 +858,23 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
                             extração.
                           </p>
                         )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Fila de conferência manual (amarelo, ETAPA 2) */}
+                  {estatisticas.qtdConferencia > 0 && (
+                    <div className="mt-3 flex items-start gap-2 bg-amber-500/10 border border-amber-500/30 rounded-lg p-2.5">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <div className="text-xs text-amber-300">
+                        <p className="font-bold mb-0.5">
+                          Aguardando conferência: {estatisticas.qtdConferencia} movimentação(ões)
+                        </p>
+                        <p>
+                          Mesma data, valor e natureza de lançamento já cadastrado, mas com
+                          descrição diferente. Podem ser transações legítimas — nenhuma foi
+                          descartada. Revise na lista abaixo e marque/desmarque antes de confirmar.
+                        </p>
                       </div>
                     </div>
                   )}
@@ -1117,6 +1192,21 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
                 <span className="text-[10px] text-slate-500 max-w-[280px] text-right">
                   Corrija o arquivo ou contate o suporte. Nenhum lançamento será gravado enquanto a
                   conferência bancária não bater em centavos.
+                </span>
+              </div>
+            )}
+
+            {itens.length > 0 && conciliacaoValida && estatisticas.qtdConferencia > 0 && (
+              <div className="flex flex-col items-end gap-1">
+                <div className="flex items-center gap-2 bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-bold px-3 py-1.5 rounded-lg">
+                  <AlertTriangle className="w-4 h-4" />
+                  <span>
+                    {estatisticas.qtdConferencia} movimentação(ões) aguardando conferência (amarelo)
+                  </span>
+                </div>
+                <span className="text-[10px] text-slate-500 max-w-[280px] text-right">
+                  Confira na lista antes de confirmar. Nada foi descartado — o histórico registra
+                  essas como "AguardandoConferencia".
                 </span>
               </div>
             )}

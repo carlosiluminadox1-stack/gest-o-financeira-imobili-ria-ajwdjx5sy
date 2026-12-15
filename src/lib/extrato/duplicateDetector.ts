@@ -1,91 +1,192 @@
-import { Transacao } from '@/types'
-import { ExtratoItemRaw } from './types'
-
 /**
- * Calcula similaridade simples entre duas strings (Jaccard token similarity)
+ * Controle de duplicidades (ETAPA 2) — compara as movimentações do extrato
+ * com as transações já cadastradas usando uma chave composta por:
+ *   data + valor + natureza (entrada/saída) + identificação bancária (documento)
+ *   + descrição normalizada.
+ *
+ * Regras (requisitos do usuário):
+ * - Correspondência EXATA de todos os campos ⇒ duplicado confirmado
+ *   (não gravado de novo; desmarcado por padrão na prévia).
+ * - Mesma data + valor + natureza, mas descrição/documento DIFERENTES ⇒
+ *   AMARELO "aguardando conferência": duas transações legítimas realizadas no
+ *   mesmo dia com o mesmo valor NÃO são descartadas automaticamente — o usuário
+ *   decide (marca ou desmarca) antes de confirmar.
+ * - Nada é descartado silenciosamente: tudo aparece na prévia com o motivo.
  */
-function stringSimilarity(s1: string, s2: string): number {
-  const norm1 = s1
+
+import type { Transacao } from '@/types'
+
+export type MotivoDuplicidade =
+  | 'identico_banco' // data+valor+natureza+doc+descrição idênticos aos já cadastrados
+  | 'identico_lote' // item repetido dentro do próprio arquivo
+  | 'conferencia_data_valor' // mesma data+valor+natureza, descrição diferente
+  | 'conferencia_lote' // mesma data+valor+natureza repetido no lote com descrição diferente
+
+export interface DuplicidadeInfo {
+  motivo: MotivoDuplicidade
+  chave: string
+  chaveFraca: string
+  descricaoExistente?: string
+  transacaoExistenteId?: string
+}
+
+export interface ResultadoDuplicidades {
+  mapa: Map<string, DuplicidadeInfo> // item.id -> info
+  qtdDuplicadosExatos: number
+  qtdConferencia: number
+}
+
+export interface ItemExtratoLite {
+  id: string
+  dataIso: string
+  tipo: 'entrada' | 'saida'
+  valor: number
+  descricao: string
+  documento?: string
+}
+
+/** Normaliza texto para comparação: minúsculas, sem acentos, sem pontuação redundante. */
+export function normalizarTextoDedup(texto: string): string {
+  return (texto || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9]/g, ' ')
-    .split(/\s+/)
-    .filter(Boolean)
-  const norm2 = s2
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, ' ')
-    .split(/\s+/)
-    .filter(Boolean)
+    .replace(/\s+/g, ' ')
+    .trim()
+}
 
-  if (norm1.length === 0 || norm2.length === 0) return 0
+/** Chave forte: data + valor + natureza + documento + descrição normalizada. */
+export function chaveDeduplicacao(item: {
+  dataIso: string
+  tipo: string
+  valor: number
+  descricao: string
+  documento?: string
+}): string {
+  return [
+    item.dataIso,
+    item.tipo,
+    item.valor.toFixed(2),
+    normalizarTextoDedup(item.documento || ''),
+    normalizarTextoDedup(item.descricao || ''),
+  ].join('|')
+}
 
-  const set1 = new Set(norm1)
-  const set2 = new Set(norm2)
-
-  let intersection = 0
-  set1.forEach((token) => {
-    if (set2.has(token)) intersection++
-  })
-
-  const union = new Set([...norm1, ...norm2]).size
-  return union === 0 ? 0 : intersection / union
+/** Chave fraca (ambiguidade): data + valor + natureza, sem descrição/documento. */
+export function chaveDeduplicacaoFraca(item: {
+  dataIso: string
+  tipo: string
+  valor: number
+}): string {
+  return [item.dataIso, item.tipo, item.valor.toFixed(2)].join('|')
 }
 
 /**
- * Compara itens extraídos com transações existentes no sistema.
- * Se houver transação na mesma data (+/- 1 dia), com valor idêntico e mesmo tipo,
- * ou com forte similaridade de descrição, marca como duplicado.
+ * Detecta duplicidades entre os itens do extrato e as transações existentes.
+ * Nunca descarta: devolve um mapa item.id -> DuplicidadeInfo para a prévia
+ * decidir o que marcar/desmarcar e o que fica "aguardando conferência".
  */
 export function detectarDuplicados(
-  itens: ExtratoItemRaw[],
-  transacoesExistentes: Transacao[],
-): ExtratoItemRaw[] {
-  return itens.map((item) => {
-    const itemDate = item.dataIso // YYYY-MM-DD
-    const itemValor = item.valor
-    const itemTipo = item.tipo
+  itens: ItemExtratoLite[],
+  transacoesExistentes: Pick<
+    Transacao,
+    'id' | 'data' | 'tipo' | 'valor' | 'descricao' | 'documento'
+  >[],
+): ResultadoDuplicidades {
+  const mapa = new Map<string, DuplicidadeInfo>()
+  let qtdDuplicadosExatos = 0
+  let qtdConferencia = 0
 
-    // Procurar nas transações existentes
-    const candidato = transacoesExistentes.find((t) => {
-      // Comparar tipo (se disponível)
-      if (t.tipo && t.tipo !== itemTipo) return false
+  // Índices do banco
+  const bancoPorChave = new Map<string, { id: string; descricao: string }>()
+  const bancoPorChaveFraca = new Map<string, Array<{ id: string; descricao: string }>>()
+  for (const t of transacoesExistentes) {
+    const dataIso = (t.data || '').slice(0, 10)
+    const item = {
+      dataIso,
+      tipo: t.tipo,
+      valor: t.valor,
+      descricao: t.descricao,
+      documento: t.documento,
+    }
+    const key = chaveDeduplicacao(item)
+    if (!bancoPorChave.has(key)) {
+      bancoPorChave.set(key, { id: t.id, descricao: t.descricao })
+    }
+    const fk = chaveDeduplicacaoFraca(item)
+    const arr = bancoPorChaveFraca.get(fk) || []
+    arr.push({ id: t.id, descricao: t.descricao })
+    bancoPorChaveFraca.set(fk, arr)
+  }
 
-      // Comparar valor com margem de 0.01 centavo
-      const valorDiff = Math.abs((t.valor || 0) - itemValor)
-      if (valorDiff > 0.05) return false
+  // Lote: chaves já vistas dentro do próprio arquivo
+  const loteVistas = new Map<string, string>() // chave forte -> descrição do 1º
+  const loteVistasFraca = new Map<string, string>() // chave fraca -> descrição do 1º
 
-      // Comparar data (mesmo dia ou +/- 1 dia por fuso)
-      const tDateStr = t.data ? t.data.split('T')[0] : ''
-      if (!tDateStr) return false
+  for (const item of itens) {
+    const ck = chaveDeduplicacao(item)
+    const fk = chaveDeduplicacaoFraca(item)
 
-      const isSameDate = tDateStr === itemDate
-
-      if (isSameDate) {
-        return true
-      }
-
-      // Se a data for bem próxima (1 dia de diferença) e a descrição for similar
-      const d1 = new Date(itemDate).getTime()
-      const d2 = new Date(tDateStr).getTime()
-      const dayDiff = Math.abs(d1 - d2) / (1000 * 60 * 60 * 24)
-
-      if (dayDiff <= 1) {
-        const sim = stringSimilarity(item.descricao, t.descricao || '')
-        if (sim >= 0.4) return true
-      }
-
-      return false
-    })
-
-    if (candidato) {
-      return {
-        ...item,
-        isDuplicado: true,
-        motivoDuplicado: `Lançamento similar já cadastrado em ${candidato.data?.split('T')[0]}: "${candidato.descricao}" (R$ ${(candidato.valor || 0).toFixed(2)})`,
-        duplicadoComId: candidato.id,
-        selecionado: false, // Desmarcado por padrão conforme especificação
-      }
+    // 1) Duplicado exato contra o banco
+    const existente = bancoPorChave.get(ck)
+    if (existente) {
+      mapa.set(item.id, {
+        motivo: 'identico_banco',
+        chave: ck,
+        chaveFraca: fk,
+        descricaoExistente: existente.descricao,
+        transacaoExistenteId: existente.id,
+      })
+      qtdDuplicadosExatos++
+      continue
     }
 
-    return item
-  })
+    // 2) Duplicado exato dentro do lote (mesma linha repetida no PDF)
+    const noLote = loteVistas.get(ck)
+    if (noLote) {
+      mapa.set(item.id, {
+        motivo: 'identico_lote',
+        chave: ck,
+        chaveFraca: fk,
+        descricaoExistente: noLote,
+      })
+      qtdDuplicadosExatos++
+      continue
+    }
+
+    // 3) Ambíguo contra o banco: mesma data+valor+natureza, descrição diferente
+    const candidatos = bancoPorChaveFraca.get(fk) || []
+    if (candidatos.length > 0) {
+      mapa.set(item.id, {
+        motivo: 'conferencia_data_valor',
+        chave: ck,
+        chaveFraca: fk,
+        descricaoExistente: candidatos[0].descricao,
+        transacaoExistenteId: candidatos[0].id,
+      })
+      qtdConferencia++
+      continue
+    }
+
+    // 4) Mesma data+valor+natureza já vista no lote com descrição diferente:
+    //    duas transações legítimas podem ser idênticas no mesmo dia — fica
+    //    "aguardando conferência", NUNCA descartado automaticamente.
+    const noLoteFraca = loteVistasFraca.get(fk)
+    if (noLoteFraca) {
+      mapa.set(item.id, {
+        motivo: 'conferencia_lote',
+        chave: ck,
+        chaveFraca: fk,
+        descricaoExistente: noLoteFraca,
+      })
+      qtdConferencia++
+      continue
+    }
+
+    // 5) Nova movimentação: registra no lote para as próximas comparações
+    loteVistas.set(ck, item.descricao)
+    loteVistasFraca.set(fk, item.descricao)
+  }
+
+  return { mapa, qtdDuplicadosExatos, qtdConferencia }
 }

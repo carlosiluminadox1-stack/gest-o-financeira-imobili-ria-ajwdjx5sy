@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useCallback } from 'react'
 import {
   ArrowLeftRight,
   Plus,
@@ -17,14 +17,17 @@ import {
   CheckSquare,
   X,
   UploadCloud,
+  History,
 } from 'lucide-react'
 import { ImportarExtratoModal } from '@/components/ImportarExtratoModal'
+import { HistoricoImportacoes } from '@/components/HistoricoImportacoes'
 import { VincularAVendaModal } from '@/components/VincularAVendaModal'
 import {
   TransacaoService,
   DespesaService,
   CategoriaService,
   BackupService,
+  ImportacoesExtratoService,
 } from '@/services/imobService'
 import {
   Transacao,
@@ -34,6 +37,7 @@ import {
   DespesaCategoria,
   DespesaFrequencia,
   CategoriaFinanceira,
+  ImportacaoExtrato,
 } from '@/types'
 import { useAuth } from '@/context/AuthContext'
 import { usePeriodo, MESES_NOMES } from '@/context/PeriodoContext'
@@ -63,7 +67,7 @@ import {
 export default function FluxoCaixa() {
   const { user } = useAuth()
   const { periodo, setPeriodo, getPeriodoDates } = usePeriodo()
-  const [activeTab, setActiveTab] = useState<'transacoes' | 'despesas'>('transacoes')
+  const [activeTab, setActiveTab] = useState<'transacoes' | 'despesas' | 'historico'>('transacoes')
 
   const [transacoes, setTransacoes] = useState<Transacao[]>([])
   const [despesas, setDespesas] = useState<Despesa[]>([])
@@ -84,6 +88,9 @@ export default function FluxoCaixa() {
 
   // Modal Importar Extrato Bancário
   const [isImportarExtratoOpen, setIsImportarExtratoOpen] = useState(false)
+  // ETAPA 2 — Histórico de Importações
+  const [historicoImportacoes, setHistoricoImportacoes] = useState<ImportacaoExtrato[]>([])
+  const [loadingHistorico, setLoadingHistorico] = useState(false)
 
   // Modal Vincular a uma Venda
   const [isVincularModalOpen, setIsVincularModalOpen] = useState(false)
@@ -388,11 +395,28 @@ export default function FluxoCaixa() {
   }
 
   // Limpar seleção ao trocar de aba
-  const handleTabChange = (tab: 'transacoes' | 'despesas') => {
+  const handleTabChange = (tab: 'transacoes' | 'despesas' | 'historico') => {
     setActiveTab(tab)
     setSelectedTransacoesIds([])
     setSelectedDespesasIds([])
   }
+
+  // ETAPA 2 — carrega o histórico de importações ao montar e ao voltar para a aba
+  const loadHistorico = useCallback(async () => {
+    setLoadingHistorico(true)
+    try {
+      const lista = await ImportacoesExtratoService.getAll()
+      setHistoricoImportacoes(lista)
+    } catch (e) {
+      console.error('Erro ao carregar histórico de importações:', e)
+    } finally {
+      setLoadingHistorico(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadHistorico()
+  }, [loadHistorico])
 
   // Ações de seleção múltipla para Transações
   const handleSelectAllTransacoes = (checked: boolean) => {
@@ -1287,6 +1311,17 @@ export default function FluxoCaixa() {
         >
           Gestão de Despesas & Recorrências ({despesasFiltradas.length})
         </button>
+        <button
+          onClick={() => handleTabChange('historico')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+            activeTab === 'historico'
+              ? 'bg-[#E63946] text-white shadow-md shadow-[#E63946]/20'
+              : 'bg-[#121722] text-slate-400 hover:text-white'
+          }`}
+        >
+          <History className="w-3.5 h-3.5" />
+          Histórico de Importações ({historicoImportacoes.length})
+        </button>
       </div>
 
       {/* Bulk Actions Bar (Barra de Ações em Lote) */}
@@ -1606,6 +1641,16 @@ export default function FluxoCaixa() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ABA 3: HISTÓRICO DE IMPORTAÇÕES (ETAPA 2) */}
+      {activeTab === 'historico' && (
+        <HistoricoImportacoes
+          itens={historicoImportacoes}
+          loading={loadingHistorico}
+          onRefresh={loadHistorico}
+          onOpenImportar={() => setIsImportarExtratoOpen(true)}
+        />
       )}
 
       {/* ABA 2: DESPESAS */}
@@ -2447,6 +2492,7 @@ export default function FluxoCaixa() {
         userId={user?.id || ''}
         onSuccess={() => {
           loadData()
+          loadHistorico()
         }}
       />
 

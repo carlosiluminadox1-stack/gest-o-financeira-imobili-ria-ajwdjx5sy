@@ -18,6 +18,8 @@ export interface ExtratoItemRaw {
   status: 'Pago' | 'Pendente'
   selecionado: boolean
   isDuplicado: boolean
+  /** fila de conferência: mesma data+valor+natureza, descrição/divergência a confirmar */
+  emConferencia?: boolean
   motivoDuplicado?: string
   duplicadoComId?: string
 }

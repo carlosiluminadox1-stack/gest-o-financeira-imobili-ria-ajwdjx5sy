@@ -100,6 +100,40 @@ export interface MetaVGV {
 export type TransacaoTipo = 'entrada' | 'saida'
 export type CategoriaTipo = 'entrada' | 'saida' | 'ambos'
 
+/** Status da conciliação de uma importação de extrato (ETAPA 2) */
+export type StatusConciliacaoImportacao = 'Conciliado' | 'AguardandoConferencia' | 'Divergente'
+
+/**
+ * Registro do histórico de importações de extrato (coleção importacoes_extrato,
+ * migration 0023). Somente criação pelo app — histórico de auditoria.
+ */
+export interface ImportacaoExtrato {
+  id: string
+  nome_arquivo: string
+  conta?: string
+  banco?: string
+  periodo_inicio?: string
+  periodo_fim?: string
+  meses_referencia?: string
+  qtd_movimentacoes?: number
+  qtd_importadas?: number
+  qtd_duplicados?: number
+  qtd_conferencia?: number
+  total_entradas?: number
+  total_saidas?: number
+  saldo_inicial?: number | null
+  saldo_final_informado?: number | null
+  saldo_final_calculado?: number | null
+  diferenca?: number | null
+  status: StatusConciliacaoImportacao
+  divergencias?: string
+  transacoes_ids?: string[]
+  hash_arquivo?: string
+  user: string
+  created: string
+  updated: string
+}
+
 export interface CategoriaFinanceira {
   id: string
   nome: string

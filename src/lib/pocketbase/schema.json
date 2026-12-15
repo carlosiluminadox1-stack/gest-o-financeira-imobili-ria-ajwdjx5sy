@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-14T22:04:40.641Z",
+  "generatedAt": "2026-12-15T12:17:04.541Z",
   "collections": [
     {
       "name": "users",
@@ -1129,6 +1129,165 @@
       "indexes": [
         "CREATE INDEX idx_transacoes_backup_mes ON transacoes_backup (mes_referencia)",
         "CREATE INDEX idx_transacoes_backup_orig ON transacoes_backup (transacao_original)"
+      ]
+    },
+    {
+      "name": "importacoes_extrato",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "",
+        "delete": ""
+      },
+      "fields": [
+        {
+          "name": "nome_arquivo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "conta",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "banco",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "periodo_inicio",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "periodo_fim",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meses_referencia",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "qtd_movimentacoes",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "qtd_importadas",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "qtd_duplicados",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "qtd_conferencia",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_entradas",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_saidas",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "saldo_inicial",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "saldo_final_informado",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "saldo_final_calculado",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "diferenca",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["Conciliado", "AguardandoConferencia", "Divergente"]
+        },
+        {
+          "name": "divergencias",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "transacoes_ids",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "hash_arquivo",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "user",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_importacoes_hash ON importacoes_extrato (hash_arquivo)",
+        "CREATE INDEX idx_importacoes_mes ON importacoes_extrato (meses_referencia)"
       ]
     }
   ]
