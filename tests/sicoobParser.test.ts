@@ -15,7 +15,7 @@ import { parseSicoobText } from '../src/lib/extrato/sicoobParser'
  *   - complementos (favorecido, CPF/CNPJ, "DOC.: Pix") vêm ENTRE linhas.
  *   - "DD/MM SALDO DO DIA xC" fecha a movimentação pendente — ignorado.
  */
-const FIXTURE = [
+export const FIXTURE = [
   'SICOOB',
   'EXTRATO CONTA CORRENTE',
   'COOP.: 4149-1 / SICOOB COOPEMATA',

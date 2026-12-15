@@ -1,54 +1,49 @@
 /**
- * Validação off-line do parser SICOOB contra o PDF REAL de novembro/2026.
- * Extrai o texto (scripts/extract-pdf-text.mjs) e roda parseSicoobText,
- * imprimindo o relatório de conciliação.
- * Uso: node scripts/run-parser-novembro.mjs [caminho-do-pdf]
+ * Diagnóstico e teste do parser SICOOB contra a fixture do extrato REAL de
+ * novembro/2026 (76 movimentações: 22 créditos / 54 débitos).
+ *
+ * Rodar com:  bun scripts/run-parser-novembro.ts
+ * (Bun roda TypeScript nativamente — o parser real é importado, sem fixture
+ * duplicada; nada é gravado no banco de dados).
  */
-import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
-import os from 'node:os'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { FIXTURE } from '../tests/sicoobParser.test'
+import { parseSicoobText } from '../src/lib/extrato/sicoobParser'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const pdfArg = process.argv[2]
-const pdfPath = pdfArg
-  ? path.resolve(pdfArg)
-  : path.join(__dirname, '..', 'src', 'assets', 'jan-26-3889a.pdf')
+const result = parseSicoobText(FIXTURE.join('\n'), 2026)
+const creditos = result.itens.filter((i) => i.sinal === 'C')
+const debitos = result.itens.filter((i) => i.sinal === 'D')
 
-// 1. extrai texto usando o mesmo script de extração (sem coordenadas Y)
-execFileSync('node', [path.join(__dirname, 'extract-pdf-text.mjs'), pdfPath], {
-  stdio: 'inherit',
-})
-const raw = readFileSync(path.join(__dirname, 'pdf-extractido.txt'), 'utf8')
+let falhas = 0
+const check = (label, got, want) => {
+  const ok = String(got) === String(want)
+  console.log(`${ok ? 'OK     ' : 'FALHOU '} ${label}: ${got} (esperado ${want})`)
+  if (!ok) falhas++
+}
 
-// 2. roda o parser TS via esbuild (empacota num bundle temp e executa)
-const tmp = mkdtempSync(path.join(os.tmpdir(), 'sicoob-'))
-const entry = path.join(tmp, 'run.ts')
-writeFileSync(
-  entry,
-  `
-import { readFileSync } from 'node:fs'
-import { parseSicoobText } from '${path.join(__dirname, '..', 'src', 'lib', 'extrato', 'sicoobParser').replace(/\\/g, '/')}'
-const texto = readFileSync(${JSON.stringify(path.join(__dirname, 'pdf-extractido.txt'))}, 'utf8')
-const res = parseSicoobText(texto, 2026)
-const c = res.conciliacao
-console.log(JSON.stringify({
-  banco: res.bancoDetectado,
-  qtdItens: res.itens.length,
-  qtdEntradas: res.qtdEntradas, totalEntradas: res.totalEntradas,
-  qtdSaidas: res.qtdSaidas, totalSaidas: res.totalSaidas,
-  conciliacao: c,
-  avisos: res.avisos,
-}, null, 2))
-`,
+console.log('=== TESTE DO PARSER SICOOB (fixture novembro/2026) ===')
+check('quantidade de movimentações', result.itens.length, 76)
+check('créditos', creditos.length, 22)
+check('débitos', debitos.length, 54)
+check('total entradas', result.totalEntradas.toFixed(2), '53507.74')
+check('total saídas', result.totalSaidas.toFixed(2), '55812.12')
+check('saldo inicial', result.conciliacao.saldoInicial, 4164.21)
+check('saldo final informado', result.conciliacao.saldoFinalInformado, 1859.83)
+check('diferença de conciliação', result.conciliacao.diferenca, 0)
+check('conciliado', result.conciliacao.conciliado, true)
+
+console.log('\nAvisos do parser:')
+if (result.avisos.length === 0) console.log('  (nenhum)')
+result.avisos.forEach((a) => console.log(`  - ${a}`))
+
+console.log(`\nItens extraídos (${result.itens.length}):`)
+result.itens.forEach((i, idx) =>
+  console.log(
+    `${String(idx + 1).padStart(2, '0')} ${i.dataStr} ${i.sinal} ${i.valor.toFixed(2).padStart(9)} ${i.descricao.slice(0, 55)}`,
+  ),
 )
-const outJs = path.join(tmp, 'run.js')
-execFileSync(
-  path.join(__dirname, '..', 'node_modules', '.bin', 'esbuild') +
-    (process.platform === 'win32' ? '.cmd' : ''),
-  [entry, '--bundle', '--platform=node', '--format=esm', '--outfile=' + outJs],
-  { stdio: 'inherit', shell: process.platform === 'win32' },
-)
-execFileSync('node', [outJs], { stdio: 'inherit' })
-rmSync(tmp, { recursive: true, force: true })
+
+if (falhas > 0) {
+  console.log(`\n>>> ${falhas} verificação(ões) FALHARAM.`)
+  process.exit(1)
+}
+console.log('\n>>> Todas as verificações passaram.')
