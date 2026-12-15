@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-15T13:25:50.151Z",
+  "generatedAt": "2026-12-15T14:00:49.312Z",
   "collections": [
     {
       "name": "users",
@@ -1011,7 +1011,7 @@
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["entrada", "saida"]
+          "selectValues": ["entrada", "saida", "vendas", "comissoes"]
         },
         {
           "name": "descricao",
