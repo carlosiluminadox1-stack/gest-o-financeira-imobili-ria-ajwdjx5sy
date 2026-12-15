@@ -1254,6 +1254,9 @@ export const TransacaoService = {
   async delete(id: string): Promise<boolean> {
     return await pb.collection('transacoes').delete(id)
   },
+  async getOne(id: string): Promise<Transacao> {
+    return await pb.collection('transacoes').getOne<Transacao>(id, { expand: 'venda,comissao' })
+  },
 }
 
 // Helper to add months preserving day or clamping to end of month (using UTC for date-only consistency)

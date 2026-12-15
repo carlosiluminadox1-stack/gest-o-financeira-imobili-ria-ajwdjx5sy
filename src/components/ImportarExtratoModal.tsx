@@ -163,16 +163,35 @@ export const ImportarExtratoModal: React.FC<ImportarExtratoModalProps> = ({
         setAnoCompetencia(res.periodoExtrato.anoInferido)
       }
 
-      // Detecção de duplicados contra as transações existentes no sistema
-      const checkedItens = detectarDuplicados(res.itens, transacoesExistentes)
+      // Detecção de duplicados contra as transações existentes no sistema.
+      // ResultadoDuplicidades.mapa: item.id -> motivo; exatos ficam desmarcados
+      // (não gravam de novo), ambíguos entram em conferência (nunca descartados).
+      const {
+        mapa: mapaDups,
+        qtdDuplicadosExatos,
+        qtdConferencia,
+      } = detectarDuplicados(res.itens, transacoesExistentes)
+      const checkedItens: ExtratoItemRaw[] = res.itens.map((it) => {
+        const info = mapaDups.get(it.id)
+        if (!info) return it
+        const exato = info.motivo === 'identico_banco' || info.motivo === 'identico_lote'
+        return {
+          ...it,
+          isDuplicado: exato,
+          emConferencia: !exato,
+          selecionado: exato ? false : it.selecionado,
+          motivoDuplicado: info.motivo,
+          duplicadoComId: info.transacaoExistenteId,
+        }
+      })
       setItens(checkedItens)
 
-      const totalDups = checkedItens.filter((i) => i.isDuplicado).length
+      const totalDups = qtdDuplicadosExatos + qtdConferencia
       if (checkedItens.length > 0) {
         toast.success(
           `${checkedItens.length} lançamentos encontrados (${res.qtdEntradas} entradas, ${res.qtdSaidas} saídas)${
             totalDups > 0 ? ` • ${totalDups} possível(is) duplicado(s)` : ''
-          }`,
+          }${qtdConferencia > 0 ? ` • ${qtdConferencia} em conferência` : ''}`,
         )
       } else {
         toast.warning('Nenhum lançamento foi identificado no arquivo.')

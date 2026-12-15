@@ -14,7 +14,7 @@
  * - Nada é descartado silenciosamente: tudo aparece na prévia com o motivo.
  */
 
-import type { Transacao } from '@/types'
+import type { TransacaoTipo } from '@/types'
 
 export type MotivoDuplicidade =
   | 'identico_banco' // data+valor+natureza+doc+descrição idênticos aos já cadastrados
@@ -39,7 +39,20 @@ export interface ResultadoDuplicidades {
 export interface ItemExtratoLite {
   id: string
   dataIso: string
-  tipo: 'entrada' | 'saida'
+  tipo: TransacaoTipo
+  valor: number
+  descricao: string
+  documento?: string
+}
+
+/**
+ * Forma mínima de uma transação existente usada na comparação.
+ * `documento` não existe em Transacao; aqui é opcional e tipado.
+ */
+export type TransacaoExistenteLite = {
+  id: string
+  data: string
+  tipo: TransacaoTipo
   valor: number
   descricao: string
   documento?: string
@@ -88,10 +101,7 @@ export function chaveDeduplicacaoFraca(item: {
  */
 export function detectarDuplicados(
   itens: ItemExtratoLite[],
-  transacoesExistentes: Pick<
-    Transacao,
-    'id' | 'data' | 'tipo' | 'valor' | 'descricao' | 'documento'
-  >[],
+  transacoesExistentes: TransacaoExistenteLite[],
 ): ResultadoDuplicidades {
   const mapa = new Map<string, DuplicidadeInfo>()
   let qtdDuplicadosExatos = 0
